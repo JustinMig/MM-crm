@@ -62,6 +62,7 @@ async function checkConnections(){
  connected.office={permissions:{edit:true}};
 }
 function showLogin(message=""){
+ resetOfficeMedicare();
  window.officeSms?.reset?.();
  officePhoneRequestId++;officePhoneLoading=false;officePhoneLastSync=0;officePhoneSyncMessage="";
  officePhoneData={calls:[],texts:[],voicemails:[]};
@@ -82,23 +83,73 @@ function shell(){
  const connectionTags=["arctos","platinum"].map(a=>'<span class="small-pill '+(connected[a]?"online":"offline")+'">'+esc(LABEL[a])+": "+(connected[a]?"connected":"unavailable")+'</span>').join("");
  screen.innerHTML='<div class="app-shell"><aside class="sidebar" id="officeSidebar"><div class="brand"><img class="brand-mark office-brand-logo" src="/mh-logo.jpg?v=mh-brand-20261125-1" width="44" height="44" alt="M&amp;H Insurance Group"><div><strong>Office CRM</strong><small>Secure Office Workspace</small></div></div><div class="workspace-label">WORKSPACE</div><nav class="navigation">'+
  ['dashboard|▦|Dashboard','clients|⌕|Clients','medicare|✚|Medicare Workspace','calendar|▣|Calendar','phone|☎|Phone','texts|✉|Texts','campaigns|◉|Campaigns','notes|☰|Notes','leads|◎|Leads','people|♙|Office Staff','backup|⇩|Backup'].map(x=>{let [id,icon,label]=x.split("|");return '<button type="button" data-tab="'+id+'" class="'+(id===tab?"active":"")+'"><span class="nav-icon">'+icon+'</span> '+label+'</button>'}).join("")+
- '<div class="nav-separator"></div><button type="button" id="logout"><span class="nav-icon">↪</span> Sign Out</button></nav><div class="session-name">Authorized office account</div></aside><div class="shell-right"><header class="topbar"><button class="mobile-nav" id="mobileNav">☰</button><div><b>Office CRM</b><div class="current-indicator">● Authenticated session</div></div><div class="top-actions"><div class="filter-wrap '+(["campaigns","leads","notes","phone","calendar","texts"].includes(tab)?"oc-campaign-global-hidden":"")+'"><label>AGENCY</label><select id="filterAgency"><option value="all">All Agencies</option><option value="arctos" '+(agency==="arctos"?"selected":"")+'>Arctos</option><option value="platinum" '+(agency==="platinum"?"selected":"")+'>Platinum Financial</option></select></div><div class="office-top-tools"><button class="primary office-action" type="button" id="officeNewAppointment" title="Set appointment"><span class="office-action-icon">▦</span><span class="office-action-label">Appointment</span></button><button class="secondary office-action" type="button" id="officeNewClient" title="New client"><span class="office-action-icon">＋</span><span class="office-action-label">New Client</span></button></div><button class="outline" id="signoutTop">Sign out</button></div></header><div class="live-banner"><b>SECURE OFFICE CONNECTIONS</b><div class="connection-dots">'+connectionTags+'</div></div><main id="main" class="main-content"></main><footer>Office CRM'+(tab==="calendar"?"":" · Arctos: Justin · Platinum Financial: Isaiah · Office Staff: Sheena")+'</footer></div></div><div id="dialog" class="modal-root"></div><div id="alert" class="toast"></div>';
+ '<div class="nav-separator"></div><button type="button" id="logout"><span class="nav-icon">↪</span> Sign Out</button></nav><div class="session-name">Authorized office account</div></aside><div class="shell-right"><header class="topbar"><button class="mobile-nav" id="mobileNav">☰</button><div><b>Office CRM</b><div class="current-indicator">● Authenticated session</div></div><div class="top-actions"><div class="filter-wrap '+(["campaigns","leads","notes","phone","calendar","texts","medicare"].includes(tab)?"oc-campaign-global-hidden":"")+'"><label>AGENCY</label><select id="filterAgency"><option value="all">All Agencies</option><option value="arctos" '+(agency==="arctos"?"selected":"")+'>Arctos</option><option value="platinum" '+(agency==="platinum"?"selected":"")+'>Platinum Financial</option></select></div><div class="office-top-tools"><button class="primary office-action" type="button" id="officeNewAppointment" title="Set appointment"><span class="office-action-icon">▦</span><span class="office-action-label">Appointment</span></button><button class="secondary office-action" type="button" id="officeNewClient" title="New client"><span class="office-action-icon">＋</span><span class="office-action-label">New Client</span></button></div><button class="outline" id="signoutTop">Sign out</button></div></header><div class="live-banner"><b>SECURE OFFICE CONNECTIONS</b><div class="connection-dots">'+connectionTags+'</div></div><main id="main" class="main-content"></main><footer>Office CRM'+(tab==="calendar"?"":" · Arctos: Justin · Platinum Financial: Isaiah · Office Staff: Sheena")+'</footer></div></div><div id="dialog" class="modal-root"></div><div id="alert" class="toast"></div>';
  document.getElementById("logout").addEventListener("click",()=>showLogin());
  document.getElementById("signoutTop").addEventListener("click",()=>showLogin());
  document.getElementById("officeNewAppointment").addEventListener("click",()=>ocOpenAppointmentForm());
  document.getElementById("officeNewClient").addEventListener("click",()=>ocOpenNewClientForm());
  document.getElementById("mobileNav").addEventListener("click",()=>document.getElementById("officeSidebar").classList.toggle("open"));
  document.getElementById("filterAgency").addEventListener("change",e=>{agency=e.target.value;if(tab==="clients")clientLookupStatsCache=null;render();if(tab==="clients"){if(clientLookupView!=="search")void loadClientLookupView(clientLookupView);else if(savedSearch)void searchClients(savedSearch);}else if(["calendar","campaigns","dashboard"].includes(tab))loadTab()});
- document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;if(tab==="calendar")openOfficeCalendar();if(tab==="campaigns")resetCampaignPicker();if(tab==="leads")resetLeadPicker();document.getElementById("officeSidebar").classList.remove("open");shell();render();loadTab()}));
+ document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;if(tab==="medicare")resetOfficeMedicare();if(tab==="calendar")openOfficeCalendar();if(tab==="campaigns")resetCampaignPicker();if(tab==="leads")resetLeadPicker();document.getElementById("officeSidebar").classList.remove("open");shell();render();loadTab()}));
 }
 function toast(v){const e=document.getElementById("alert");if(!e)return;e.textContent=v;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),3500)}
 function head(title,subtitle){return '<div class="page-heading"><div><div class="eyebrow">OFFICE WORKSPACE</div><h1>'+esc(title)+'</h1><p>'+esc(subtitle)+'</p></div></div>'}
 var dashboardTotals={appointments:0,campaigns:0},dashboardRequestId=0;
 function available(){return Object.keys(ENDPOINTS).filter(a=>connected[a]&&(agency==="all"||agency===a))}
+
+let officeMedicareAgency='',officeMedicareView='summary',officeMedicareTicket=0;
+const officeMedicareCategories=[
+ ['clients','AEP Review Clients','#dbeafe','#173d70','#93b8e6'],
+ ['non_clients','AEP Review Non-clients','#fef0ce','#70480b','#e9c575'],
+ ['completed','Medicare Reviews Completed','#d9f2e3','#205b38','#86c6a0'],
+ ['excluded','No Review Needed or Do Not Contact','#cce9bd','#184b28','#69a95e']
+];
+function resetOfficeMedicare(){officeMedicareAgency='';officeMedicareView='summary';officeMedicareTicket++;}
+function officeMedicareMarkup(){
+ return head('Medicare Workspace','')+'<section id="officeMedicareHost"></section>';
+}
+function drawOfficeMedicareHome(host){
+ host.innerHTML='<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+['arctos','platinum'].map(a=>'<button type="button" data-om-agency="'+a+'" '+(!connected[a]?'disabled':'')+' style="min-height:92px;min-width:0;white-space:normal;overflow-wrap:anywhere;padding:12px;background:#eef6fb;color:#173d56;border:1px solid #cbdde8;border-radius:12px;text-align:center;font:inherit;font-weight:750;cursor:pointer">'+esc(LABEL[a])+' Medicare'+(!connected[a]?'<small style="display:block;font-weight:400">Connection unavailable</small>':'')+'</button>').join('')+'</div>';
+ host.querySelectorAll('[data-om-agency]').forEach(button=>button.onclick=()=>{const a=button.dataset.omAgency;if(!connected[a])return;officeMedicareAgency=a;officeMedicareView='summary';void loadOfficeMedicare();});
+}
+function officeMedicareRows(host,rows,stages){
+ const rowList=list=>list.length?'<div>'+list.map(c=>'<div style="display:flex;align-items:center;gap:8px;border-top:1px solid #dbe3e8;padding:10px 0"><button type="button" class="link-btn" data-om-client="'+esc(c.id)+'" style="flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere">'+esc([c.first_name,c.last_name].filter(Boolean).join(' ')||'Client')+'</button>'+(c.contact_outcome?'<small style="text-align:right;max-width:45%;overflow-wrap:anywhere">'+esc(c.contact_outcome)+'</small>':'')+'</div>').join('')+'</div>':'<p class="muted">No clients assigned yet.</p>';
+ if(stages){
+  const one=rows.filter(r=>r.stage!=='signup'),two=rows.filter(r=>r.stage==='signup');
+  host.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px"><section class="panel" style="min-width:0"><h3>Stage One — Client Intake / Update ('+one.length+')</h3>'+rowList(one)+'</section><section class="panel" style="min-width:0"><h3>Stage Two — Client Sign Up ('+two.length+')</h3>'+rowList(two)+'</section></div>';
+ }else host.innerHTML='<section class="panel">'+rowList(rows)+'</section>';
+ const a=officeMedicareAgency;
+ host.querySelectorAll('[data-om-client]').forEach(b=>b.onclick=()=>{if(connected[a])void openClient(a,b.dataset.omClient);});
+}
+async function loadOfficeMedicare(){
+ const host=document.getElementById('officeMedicareHost'),ticket=++officeMedicareTicket;
+ if(tab!=='medicare'||!host)return;
+ const a=officeMedicareAgency,v=officeMedicareView;
+ if(!a||!connected[a]){officeMedicareAgency='';officeMedicareView='summary';drawOfficeMedicareHome(host);return;}
+ const category=officeMedicareCategories.find(c=>c[0]===v),title=category?category[1]:LABEL[a]+' Medicare';
+ host.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px"><h2 style="margin:0">'+esc(title)+'</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="outline" data-om-back>← '+(v==='summary'?'Back to Medicare Workspace':'Back to '+esc(LABEL[a])+' Medicare')+'</button><button type="button" class="outline" data-om-refresh>Refresh</button></div></div><div data-om-content aria-live="polite" class="loading-state">Loading Medicare reviews…</div>';
+ host.querySelector('[data-om-back]').onclick=()=>{if(v==='summary')resetOfficeMedicare();else officeMedicareView='summary';void loadOfficeMedicare();};
+ host.querySelector('[data-om-refresh]').onclick=()=>void loadOfficeMedicare();
+ const content=host.querySelector('[data-om-content]');
+ try{
+  const result=await request(a,'medicare_workspace',{view:v});
+  if(ticket!==officeMedicareTicket||tab!=='medicare'||!host.isConnected)return;
+  content.classList.remove('loading-state');
+  if(v==='summary'){
+   content.innerHTML='<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+officeMedicareCategories.map(([key,label,bg,ink,border])=>'<button type="button" data-om-view="'+key+'" style="box-sizing:border-box;min-width:0;min-height:86px;display:grid;align-content:center;justify-items:center;gap:4px;padding:6px;text-align:center;white-space:normal;overflow-wrap:anywhere;border:1px solid '+border+';border-radius:10px;background:'+bg+';color:'+ink+';font:inherit;cursor:pointer"><strong style="font-size:1.2rem">'+esc(Number(result.counts?.[key]||0).toLocaleString('en-US'))+'</strong><strong>'+esc(label)+'</strong><small>'+esc(result.cycle)+'</small></button>').join('')+'</div>';
+   content.querySelectorAll('[data-om-view]').forEach(b=>b.onclick=()=>{officeMedicareView=b.dataset.omView;void loadOfficeMedicare();});
+  }else{
+   if(!Array.isArray(result.rows))throw Error('Invalid Medicare list');
+   if(v==='completed'||v==='excluded')host.querySelector('h2').textContent=title+' — '+result.cycle;
+   officeMedicareRows(content,result.rows,v==='clients'||v==='non_clients');
+  }
+ }catch(error){if(ticket!==officeMedicareTicket||tab!=='medicare'||!host.isConnected)return;content.classList.remove('loading-state');content.textContent='Could not load '+LABEL[a]+' Medicare reviews. Use Refresh to try again.';}
+}
+
 function render(){
  let body="";
  if(tab==="dashboard")body=head("Office Dashboard","One secure workspace for your agencies.")+'<div class="office-grid"><div class="metric"><small>Connected Agencies</small><b>'+["arctos","platinum"].filter(a=>!!connected[a]).length+'</b></div><div class="metric"><small>Appointments in View</small><b>'+dashboardTotals.appointments+'</b></div><div class="metric"><small>Agency Campaigns</small><b>'+dashboardTotals.campaigns+'</b></div></div><div class="panel"><div class="panel-header"><h2>Quick Actions</h2></div><div class="quick-actions"><button class="quick-action" data-open="clients"><span>⌕</span>Find client</button><button class="quick-action" data-open="calendar"><span>▣</span>View calendar</button><button class="quick-action" data-open="campaigns"><span>◉</span>Work campaigns</button></div></div>';
- if(tab==="medicare")body=head("Medicare Workspace","");
+ if(tab==="medicare")body=officeMedicareMarkup();
  if(tab==="texts")body=head("Texts","Office conversations, replies and mass texts — using the existing M&M texting connection.")+'<div id="officeSmsWorkspace"></div>';
  if(tab==="clients")body=head("Client Directory","Search both agencies without copying their client records.")+officeClientLookupMarkup();
  if(tab==="phone")body=head("Phone","Office telephone calls, text messages and RingCentral voicemails.")+
@@ -456,6 +507,7 @@ function officePhonePaint(){
 }
 
 async function loadTab(){
+ if(tab==="medicare"){await loadOfficeMedicare();return}
  if(tab==="texts"){window.officeSms?.mount(document.getElementById("officeSmsWorkspace"));return}
  if(tab==="phone"){await officePhoneLoad();return}
  if(tab==="dashboard"){await loadDashboardCounts();return}
