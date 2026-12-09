@@ -1,4 +1,4 @@
-import {officeAthenaStageOne} from "./office-athena-stage-one.ts";
+import {officeAthenaStageOne,officeAthenaDirect} from "./office-athena-stage-one.ts";
 import {officeMedicareWorkspace} from "./office-medicare-workspace.ts";
 // @ts-nocheck -- Supabase Edge Function is compiled by Deno, not the Next.js TypeScript project.
 import {officeCampaignCenter} from "./office-campaign-center.ts";
@@ -233,6 +233,7 @@ async function perform(action:string,data:any,actor:{id:string;email:string;perm
  const sb=admin();
  if(action==="medicare_workspace")return await officeMedicareWorkspace({sb},data);
  if(action==="medicare_stage_one_open"||action==="medicare_stage_one_save")return await officeAthenaStageOne({sb,actor,scope:SCOPE,log},action,data);
+ if(["medicare_direct_open","medicare_direct_saved","medicare_direct_clients","medicare_direct_save"].includes(action))return await officeAthenaDirect({sb,actor,scope:SCOPE,log},action,data);
  if(action==="backup_index"||action==="backup_clients"||action==="backup_identity")return backupAgency({sb,scope:SCOPE,actor,log,officeProtected},action,data);
  if(action==="sms_context"){
   const requested=String(data.client_id||'');
