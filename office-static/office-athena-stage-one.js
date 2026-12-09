@@ -152,9 +152,19 @@ function officeAthenaStageOneEditor(host,ctx,options){
  const gov={medicare_gov_username:'username',medicare_gov_password_temporary:'password',medicare_gov_security_answer_temporary:'security_answer',medicare_gov_verification_type_temporary:'verification_type'};
  const secrets=[...ids,...Object.keys(gov),'medicare_gov_verification_phone_temporary','medicare_gov_verification_email_temporary'];
  const secureStatus={identifiers:false,medicare_gov:false},original={};
- const client=ctx.client,name=[client.first_name,client.last_name].filter(Boolean).join(' ');
+ const client=ctx.client,name=[client.first_name,client.last_name].filter(Boolean).join(' '),direct=ctx.mode==='direct',newClient=direct&&ctx.new_client===true;
  let dirty=false,busy=false;
  host.innerHTML='<div id="athena-medicare-host"><div class="at-app"><div class="at-hero"><div class="at-eyebrow">OFFICE / '+esc(options.label.toUpperCase())+' / STAGE ONE</div><div class="at-hero-row"><div><h2>Athena’s Medicare</h2><p>Annual Medicare review — '+esc(name)+'</p></div><span class="at-hero-mark">A<span>+</span></span></div></div><div class="at-toolbar"><button type="button" class="at-btn at-btn-soft" data-office-at-back>← Back to AEP list</button><div class="at-toolbar-right"><button type="button" class="at-btn at-btn-soft" data-office-at-draft>Save Draft</button><button type="button" class="at-btn at-btn-primary" data-office-at-advance>Save for Stage Two</button></div></div><div class="at-form-layout"><div class="at-form-main"><div class="at-linked"><div><small>LINKED CRM CLIENT</small><strong>'+esc(name)+'</strong><span>'+esc(client.phone||'')+'</span></div></div><div class="at-overview"><p>Record the conversation in the original agency review. Save for Stage Two sends this same review to the assigned agent.</p></div><form class="at-form" autocomplete="off" novalidate><section class="at-overview-client-note"><strong>Notes</strong><textarea name="overview_notes" rows="4" placeholder="Client overview notes…"></textarea></section><div class="at-steps">'+SECTIONS.map((_,i)=>stepMarkup(i+1)).join('')+'</div><section class="at-attachments"><div><strong>Supporting documents</strong><p>Open the agency client’s document and SOA tools.</p></div><button type="button" class="at-btn at-btn-soft" data-office-at-files>Open Documents &amp; SOA</button></section><section style="margin:16px 0;padding:12px 0;border-top:1px solid #ccd5df"><strong>Contact outcome</strong><p class="at-helper">Doesn’t Want Help and Do Not Contact move the client to No Review Needed or Do Not Contact. Other outcomes keep the client in Stage One.</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:8px">'+outcomes.map(o=>'<button type="button" class="at-btn at-btn-soft" data-office-at-outcome="'+esc(o)+'">'+esc(o)+'</button>').join('')+'</div><button type="button" class="at-btn at-btn-soft" data-at-create-appointment style="margin-top:8px;width:100%">Create Appointment</button></section><div class="at-save-footer"><span data-office-at-status role="status" aria-live="polite">Review loaded.</span><button type="button" class="at-btn at-btn-primary" data-office-at-advance>Save for Stage Two</button></div></form></div><aside class="at-sidebar"><div class="at-side-card"><span class="at-side-overline">WORKFLOW</span><h3>Your review checklist</h3><div data-at-progress><strong>0 of 9</strong><small>sections recorded or skipped</small></div><div class="at-progress-track"><i data-at-progress-bar></i></div><p>Use Already in CRM to skip a section.</p></div></aside></div></div></div>';
+ if(direct){
+  host.querySelector('.at-eyebrow').textContent='OFFICE / '+options.label.toUpperCase()+' / '+(ctx.kind==='new_intake'?'NEW INTAKE':'ANNUAL REVIEW');
+  host.querySelector('.at-hero p').textContent=(ctx.kind==='new_intake'?'New Medicare intake':'Annual Medicare review')+(name?' — '+name:'');
+  host.querySelector('[data-office-at-back]').textContent='← Back to Medicare Workspace';
+  host.querySelectorAll('[data-office-at-advance]').forEach(b=>b.textContent=ctx.linked_stage?'Save Review':'Save and Complete');
+  const linked=host.querySelector('.at-linked');if(newClient){linked.querySelector('small').textContent='NEW CLIENT — ASSIGNED TO '+options.agentName;linked.querySelector('strong').textContent='Enter client information';}
+  host.querySelector('.at-overview p').textContent=newClient?'Save Draft to create the client and intake together in the selected agency. You can then continue editing or complete the review.':'Save the review directly to the selected agency. Existing AEP stage assignments are preserved.';
+  host.querySelector('[data-office-at-outcome]')?.closest('section')?.remove();
+  if(newClient){host.querySelectorAll('[data-office-at-advance]').forEach(b=>b.remove());host.querySelector('.at-attachments')?.remove();host.querySelectorAll('[data-at-soa-text],[data-at-soa-sign],[data-at-soa-view],[data-at-schedule-appointment]').forEach(b=>b.disabled=true);}
+ }
  const form=host.querySelector('.at-form'),field=k=>form.elements.namedItem(k);
  const status=host.querySelector('[data-office-at-status]');
  const say=(s,error=false)=>{if(!host.isConnected)return;status.textContent=s;status.classList.toggle('at-error',error)};
@@ -228,7 +238,7 @@ function officeAthenaStageOneEditor(host,ctx,options){
  // The source markup uses a class, not a data attribute.
  if(!secureSave.isConnected)form.querySelector('[data-at-step="2"] .at-step-actions')?.prepend(secureSave);
  async function saveSecure(){
-  if(skips().includes(2))return;
+  if(newClient||skips().includes(2))return;
   const changes={identifiers:{},medicare_gov:{}};
   if(secureStatus.identifiers)for(const k of ids)if(field(k).value!==original[k])changes.identifiers[k]=field(k).value.trim();
   if(secureStatus.medicare_gov){
@@ -244,15 +254,15 @@ function officeAthenaStageOneEditor(host,ctx,options){
  function busyState(on){busy=on;host.querySelectorAll('[data-office-at-draft],[data-office-at-advance],[data-office-at-outcome],[data-office-at-secure],[data-office-at-back]').forEach(b=>b.disabled=on);}
  async function save(advance=false,outcome=null){
   if(busy||!active())return;
-  if((advance||outcome==="Doesn't Want Help"||outcome==='Do Not Contact')&&!confirm(advance?'Send this review to Stage Two?':'Move this client to No Review Needed or Do Not Contact?'))return;
+  if((advance||outcome==="Doesn't Want Help"||outcome==='Do Not Contact')&&!confirm(advance?(direct?(ctx.linked_stage?'Save this review?':'Mark this review complete?'):'Send this review to Stage Two?'):'Move this client to No Review Needed or Do Not Contact?'))return;
   busyState(true);say('Saving Athena review securely…');
   try{
    const formData=collect();
    if(advance&&formData.soa_status==='not_signed'&&!formData.soa_reason)throw Error('Record why the Scope of Appointment was not signed.');
    await saveSecure();
-   const response=await options.request('medicare_stage_one_save',{client_id:client.id,queue:ctx.queue,cycle:ctx.cycle,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,progress_updated_at:ctx.progress_updated_at,form:formData,outcome,advance});
+   const response=direct?await options.request('medicare_direct_save',{client_id:client.id,agent_id:client.assigned_agent_id,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,kind:ctx.kind,new_client:newClient,complete:advance&&!ctx.linked_stage,form:formData}):await options.request('medicare_stage_one_save',{client_id:client.id,queue:ctx.queue,cycle:ctx.cycle,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,progress_updated_at:ctx.progress_updated_at,form:formData,outcome,advance});
    if(!response.saved||!response.id)throw Error('Review save was not confirmed.');
-   dirty=false;options.saved(response.stage); 
+   dirty=false;options.saved(response.stage,response); 
   }catch(e){say(e.message||'Could not save review.',true);}finally{busyState(false);}
  }
  form.addEventListener('input',e=>{dirty=true;if(e.target.matches('[data-at-date]')){const d=e.target.value.replace(/\D/g,'').slice(0,8);e.target.value=d.slice(0,2)+(d.length>2?'/'+d.slice(2,4):'')+(d.length>4?'/'+d.slice(4):'');}update();});
@@ -267,10 +277,10 @@ function officeAthenaStageOneEditor(host,ctx,options){
   if(b.hasAttribute('data-at-add')){const kind=b.dataset.atAdd,box=form.querySelector('[data-at-repeat="'+kind+'"]');box.insertAdjacentHTML('beforeend',repeatRow(kind,box.children.length,{}));dirty=true;update();return;}
   if(b.hasAttribute('data-at-remove')){b.closest('[data-at-row]')?.remove();dirty=true;update();return;}
   if(b.hasAttribute('data-at-next')){const n=Number(b.dataset.atNext);form.querySelector('[data-at-step="'+n+'"]').open=false;if(n<9){const next=form.querySelector('[data-at-step="'+(n+1)+'"]');next.open=true;next.scrollIntoView({block:'start'});}else status.scrollIntoView({block:'center'});return;}
-  if(b.hasAttribute('data-at-create-appointment')||b.hasAttribute('data-at-schedule-appointment')){options.appointment(client);return;}
+  if(b.hasAttribute('data-at-create-appointment')||b.hasAttribute('data-at-schedule-appointment')){if(!newClient)options.appointment(client);return;}
   if(b.hasAttribute('data-office-at-files')||['data-at-soa-text','data-at-soa-sign','data-at-soa-view'].some(k=>b.hasAttribute(k))){options.files(client,b);return;}
  });
- update();void loadSecure('identifiers');void loadSecure('medicare_gov');
+ update();if(!newClient){void loadSecure('identifiers');void loadSecure('medicare_gov');}else{secureSave.disabled=true;secureSave.textContent='Save Draft first to enter encrypted identifiers';say('Save Draft to create the linked client before entering secure fields.');}
  return {canLeave:()=>!busy&&(!dirty||confirm('Discard unsaved changes to this review?'))};
 }
 
