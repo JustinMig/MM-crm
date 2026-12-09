@@ -111,7 +111,96 @@ function officeMedicareMarkup(){
 function drawOfficeMedicareHome(host){
  host.innerHTML='<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">'+['arctos','platinum'].map(a=>'<button type="button" data-om-agency="'+a+'" '+(!connected[a]?'disabled':'')+' style="min-height:92px;min-width:0;white-space:normal;overflow-wrap:anywhere;padding:12px;background:#eef6fb;color:#173d56;border:1px solid #cbdde8;border-radius:12px;text-align:center;font:inherit;font-weight:750;cursor:pointer">'+esc(LABEL[a])+' Medicare'+(!connected[a]?'<small style="display:block;font-weight:400">Connection unavailable</small>':'')+'</button>').join('')+'</div>';
  host.querySelectorAll('[data-om-agency]').forEach(button=>button.onclick=()=>{const a=button.dataset.omAgency;if(!connected[a])return;officeMedicareAgency=a;officeMedicareView='summary';void loadOfficeMedicare();});
+
+ host.insertAdjacentHTML('beforeend','<div id="athena-medicare-host" style="margin:16px 0 0"><div class="at-home-grid">'+[['new_intake','New Medicare Intake','Start a new intake or link an existing client.'],['annual_review','Annual Medicare Review','Open a review for an existing client.'],['saved','Saved Medicare Reviews','Continue unfinished reviews for the selected agent.']].map(([kind,label,description])=>'<button type="button" class="at-start-card '+(kind==='saved'?'at-start-card-wide':'')+'" data-om-direct="'+kind+'"><strong>'+esc(label)+'</strong><small>'+esc(description)+'</small><span class="at-card-link">Open →</span></button>').join('')+'</div></div>');
+ host.querySelectorAll('[data-om-direct]').forEach(b=>b.onclick=()=>drawOfficeDirectPicker(b.dataset.omDirect));
 }
+function drawOfficeDirectPicker(kind,selection={}){
+ const host=document.getElementById('officeMedicareHost'),ticket=++officeMedicareTicket;
+ if(!host||tab!=='medicare'||!['new_intake','annual_review','saved'].includes(kind))return;
+ officeAthenaEditor=null;
+ const title=kind==='new_intake'?'New Medicare Intake':kind==='annual_review'?'Annual Medicare Review':'Saved Medicare Reviews';
+ host.innerHTML='<div class="panel"><button type="button" class="outline" data-od-back>← Back to Medicare Workspace</button><h2>'+esc(title)+'</h2><div class="oc-campaign-pickers"><label>Agency<select data-od-agency>'+ocAgencyMarkup(false)+'</select></label><label>Agent<select data-od-agent disabled><option value="">Choose agency first</option></select></label></div><p role="status" data-od-status>Choose an agency and agent.</p><div data-od-body></div></div>';
+ const a=host.querySelector('[data-od-agency]'),agent=host.querySelector('[data-od-agent]'),status=host.querySelector('[data-od-status]'),body=host.querySelector('[data-od-body]');
+ let seq=0,searchSeq=0;
+ const active=()=>ticket===officeMedicareTicket&&tab==='medicare'&&host.isConnected;
+ const valid=()=>active()&&connected[a.value]?.permissions?.edit&&connected[a.value]?.permissions?.sensitive&&agent.value;
+ host.querySelector('[data-od-back]').onclick=()=>{resetOfficeMedicare();void loadOfficeMedicare();};
+ a.onchange=async()=>{
+  const turn=++seq,scope=a.value;++searchSeq;body.replaceChildren();agent.disabled=true;agent.innerHTML='<option value="">Choose agent</option>';status.textContent='Choose an agency and agent.';
+  if(!scope)return;
+  if(!connected[scope]?.permissions?.edit||!connected[scope]?.permissions?.sensitive){status.textContent='Editable Medicare review access is unavailable for this agency.';return;}
+  status.textContent='Loading agents…';
+  try{
+   const response=await requestSchedule(scope,'agents');if(!active()||turn!==seq||a.value!==scope)return;
+   agent.innerHTML='<option value="">Choose agent</option>'+(response.agents||[]).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.full_name||'Agent')+'</option>').join('');
+   agent.disabled=false;status.textContent='Choose an agent.';
+  }catch(e){if(active()&&turn===seq)status.textContent=e.message||'Could not load agents.';}
+ };
+ agent.onchange=async()=>{
+  const turn=++seq,scope=a.value,agentId=agent.value;++searchSeq;body.replaceChildren();
+  if(!valid()){status.textContent='Choose an agency and agent.';return;}
+  const agentName=agent.selectedOptions[0]?.textContent||'Agent',sel={agency:scope,agentId,agentName};
+  if(kind==='saved'){
+   status.textContent='Loading saved reviews…';
+   try{
+    const r=await request(scope,'medicare_direct_saved',{agent_id:agentId});
+    if(!active()||turn!==seq)return;
+    const rows=Array.isArray(r.rows)?r.rows:[];status.textContent=rows.length+' unfinished reviews.';
+    body.innerHTML='<label>Search saved reviews<input type="search" data-od-filter placeholder="Name or status" autocomplete="off"></label><div data-od-list></div>';
+    const list=body.querySelector('[data-od-list]'),filter=body.querySelector('[data-od-filter]');
+    const draw=()=>{const term=filter.value.toLowerCase();const matches=rows.filter(r=>[r.full_name,r.review_kind,r.workflow_status].join(' ').toLowerCase().includes(term));
+     list.innerHTML=matches.length?matches.map(r=>'<div style="border-top:1px solid #dbe3e8;padding:12px 0;display:flex;gap:8px;align-items:center;justify-content:space-between"><div><strong>'+esc(r.full_name||'Client')+'</strong><p class="muted">'+esc(r.review_kind==='new_intake'?'New intake':'Annual review')+' · '+esc(r.workflow_status)+' · '+esc(fmt(r.updated_at))+'</p></div><button type="button" class="outline" data-od-review="'+esc(r.id)+'">Open</button></div>').join(''):'<p class="muted">No matching unfinished reviews.</p>';
+     list.querySelectorAll('[data-od-review]').forEach(b=>b.onclick=()=>{const row=rows.find(x=>x.id===b.dataset.odReview);if(row&&active())void openOfficeDirectReview(sel,row.review_kind,row.client_id,row.id,'saved');});
+    };filter.oninput=draw;draw();
+   }catch(e){if(active()&&turn===seq)status.textContent=e.message||'Could not load saved reviews.';}
+   return;
+  }
+  status.textContent=kind==='new_intake'?'Start a new client intake or select an existing client.':'Select the existing client for this annual review.';
+  body.innerHTML=(kind==='new_intake'?'<p><button type="button" class="primary" data-od-new>Start New Client Intake</button></p>':'')+'<label>Search existing clients<input type="search" data-od-search placeholder="Name or phone" autocomplete="off"></label><p class="muted" data-od-search-status>Enter at least two characters.</p><div data-od-results></div>';
+  const start=body.querySelector('[data-od-new]');if(start)start.onclick=()=>void openOfficeDirectReview(sel,kind,null,null,kind);
+  const field=body.querySelector('[data-od-search]'),results=body.querySelector('[data-od-results]'),msg=body.querySelector('[data-od-search-status]');
+  let debounce;
+  field.oninput=()=>{const st=++searchSeq,term=field.value.trim();clearTimeout(debounce);results.replaceChildren();if(term.length<2){msg.textContent='Enter at least two characters.';return;}
+   msg.textContent='Searching…';debounce=setTimeout(async()=>{
+    try{const r=await request(scope,'medicare_direct_clients',{agent_id:agentId,search:term});if(!active()||turn!==seq||st!==searchSeq)return;
+     const rows=r.rows||[];msg.textContent=rows.length?rows.length+' matching clients.':'No matching clients.';
+     results.innerHTML=rows.map(c=>'<button type="button" class="office-search-result" data-od-client="'+esc(c.id)+'"><b>'+esc([c.first_name,c.last_name].filter(Boolean).join(' '))+'</b><small>'+esc(c.phone||'')+'</small></button>').join('');
+     results.querySelectorAll('[data-od-client]').forEach(b=>b.onclick=()=>{if(active())void openOfficeDirectReview(sel,kind,b.dataset.odClient,null,kind);});
+    }catch(e){if(active()&&turn===seq&&st===searchSeq)msg.textContent=e.message||'Search failed.';}
+   },250);
+  };
+ };
+ if(selection.agency){a.value=selection.agency;void Promise.resolve(a.onchange()).then(()=>{if(active()&&a.value===selection.agency&&Array.from(agent.options).some(o=>o.value===selection.agentId)){agent.value=selection.agentId;void agent.onchange();}});}
+}
+async function openOfficeDirectReview(selection,kind,clientId,reviewId,returnKind){
+ const outer=document.getElementById('officeMedicareHost'),ticket=++officeMedicareTicket,a=selection.agency,agentId=selection.agentId;
+ if(!outer||!connected[a]?.permissions?.edit||!connected[a]?.permissions?.sensitive||tab!=='medicare')return;
+ const active=()=>ticket===officeMedicareTicket&&tab==='medicare'&&outer.isConnected;
+ outer.innerHTML='<section class="panel"><button type="button" class="outline" data-od-cancel>← Back</button><p role="status">Loading Athena Medicare review…</p></section>';
+ outer.querySelector('[data-od-cancel]').onclick=()=>drawOfficeDirectPicker(returnKind,selection);
+ try{
+  const id=clientId||crypto.randomUUID(),rid=reviewId||crypto.randomUUID();
+  const today=officeClientLookupDay();
+  const ctx=clientId?await request(a,'medicare_direct_open',{client_id:id,agent_id:agentId,kind,review_id:reviewId||null}):{mode:'direct',kind:'new_intake',new_client:true,client:{id,assigned_agent_id:agentId},review_id:rid,review_updated_at:null,form:{review_date:today,skipped_sections:[]}};
+  if(!active())return;
+  if(!ctx.client||ctx.client.id!==id||ctx.client.assigned_agent_id!==agentId||!ctx.form||typeof window.officeAthenaStageOneEditor!=='function')throw Error('The review or client assignment could not be verified.');
+  ctx.review_id=ctx.review_id||rid;
+  const host=document.createElement('div');outer.replaceChildren(host);
+  officeAthenaEditor=window.officeAthenaStageOneEditor(host,ctx,{
+   label:LABEL[a],agentName:selection.agentName,request:(action,params)=>request(a,action,params),
+   active:()=>active()&&host.isConnected,
+   back:()=>{officeAthenaEditor=null;drawOfficeDirectPicker(returnKind,selection);},
+   saved:(stage,response)=>{officeAthenaEditor=null;toast(stage==='completed'?'Medicare review completed.':response?.created_client?'New client and Medicare intake saved.':'Medicare review saved.');
+    if(response?.created_client)void openOfficeDirectReview(selection,kind,response.client_id,response.id,'saved');
+    else drawOfficeDirectPicker('saved',selection);
+   },
+   files:client=>void openClient(a,client.id,'files'),
+   appointment:client=>ocOpenAppointmentForm(undefined,'',{agency:a,client})
+  });
+ }catch(e){if(active()){const status=outer.querySelector('[role="status"]');if(status)status.textContent=e.message||'Could not open Athena. Return to retry.';else{outer.textContent='Could not open Athena review. Return to Medicare Workspace.';}}}
+}
+
 function officeMedicareRows(host,rows,stages){
  const rowList=list=>list.length?'<div>'+list.map(c=>'<div style="display:flex;align-items:center;gap:8px;border-top:1px solid #dbe3e8;padding:10px 0"><button type="button" class="link-btn" data-om-client="'+esc(c.id)+'" style="flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere">'+esc([c.first_name,c.last_name].filter(Boolean).join(' ')||'Client')+'</button>'+(c.contact_outcome?'<small style="text-align:right;max-width:45%;overflow-wrap:anywhere">'+esc(c.contact_outcome)+'</small>':'')+'</div>').join('')+'</div>':'<p class="muted">No clients assigned yet.</p>';
  if(stages){
