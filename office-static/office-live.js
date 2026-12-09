@@ -137,7 +137,7 @@ async function openOfficeAthenaStageOne(a,id){
    back:()=>{officeAthenaEditor=null;void loadOfficeMedicare();},
    saved:stage=>{officeAthenaEditor=null;toast(stage==='signup'?'Review sent to Stage Two.':stage==='excluded'?'Client moved to No Review Needed or Do Not Contact.':'Stage One review saved.');void loadOfficeMedicare();},
    files:(client,b)=>void openClient(a,client.id,'files'),
-   appointment:client=>ocOpenAppointmentForm(undefined,client.phone||'')
+   appointment:client=>ocOpenAppointmentForm(undefined,'',{agency:a,client})
   });
  }catch(error){if(ticket!==officeMedicareTicket||tab!=='medicare'||!outer.isConnected)return;outer.querySelector('[role="status"]').textContent=error.message||'Could not open Athena. Return to the list to retry.';}
 }
@@ -1767,7 +1767,7 @@ function ocAgencyMarkup(withOffice){
  return '<option value="">Select agency</option>'
  +Object.keys(LABEL).filter(a=>(a!=="office"||withOffice)&&(a==="office"||connected[a])).map(a=>'<option value="'+a+'">'+esc(a==="office"?officeCalendar.label:LABEL[a])+'</option>').join("");
 }
-function ocOpenAppointmentForm(prefillDay,phoneHint=""){
+function ocOpenAppointmentForm(prefillDay,phoneHint="",context=null){
  const dialog=document.getElementById("dialog");if(!dialog)return;
  let day=/^\d{4}-\d{2}-\d{2}$/.test(String(prefillDay||""))?prefillDay:ocISO(new Date());
  let scheduleSeq=0,searchSeq=0,selectedClient=null,currentAgent="",mode="existing";
@@ -1788,7 +1788,11 @@ function ocOpenAppointmentForm(prefillDay,phoneHint=""){
  document.getElementById("officeCloseAppointment").onclick=ocCloseEntry;
  form.querySelector("#oaCancel").onclick=ocCloseEntry;
  dialog.onclick=e=>{if(e.target===dialog)ocCloseEntry()};
- function clearClient(){selectedClient=null;clientInput.value="";results.innerHTML="";selected.textContent="No client selected";}
+ function clearClient(){selectedClient=null;clientInput.value="";results.innerHTML="";selected.textContent="No client selected";if(context)form.querySelector("#oaPhone").value="";}
+ function selectAppointmentClient(c){
+  selectedClient=c;clientInput.value=[c.first_name,c.last_name].filter(Boolean).join(" ");selected.textContent="Selected: "+clientInput.value+(c.phone?" · "+c.phone:"");results.innerHTML="";
+  if(context)form.querySelector("#oaPhone").value=c.phone||"";
+ }
  function pickMode(name){
   mode=name;
   existingPane.hidden=mode!=="existing";newPane.hidden=mode!=="new";
@@ -1847,7 +1851,7 @@ function ocOpenAppointmentForm(prefillDay,phoneHint=""){
     results.innerHTML=(data.clients||[]).map(c=>'<button type="button" class="office-search-result" data-oa-client="'+esc(c.id)+'"><b>'+esc([c.first_name,c.last_name].join(" "))+'</b><small>'+esc(c.phone||"")+'</small></button>').join("")||'<p class="muted">No clients found for this agent.</p>';
     results.querySelectorAll("[data-oa-client]").forEach(b=>b.onclick=()=>{
       const c=(data.clients||[]).find(row=>row.id===b.dataset.oaClient);if(!c)return;
-      selectedClient=c;clientInput.value=[c.first_name,c.last_name].join(" ");selected.textContent="Selected: "+clientInput.value;results.innerHTML="";
+      selectAppointmentClient(c);
     });
    }catch(e){if(id===searchSeq)results.textContent=e.message}
   },280);
@@ -1861,7 +1865,7 @@ function ocOpenAppointmentForm(prefillDay,phoneHint=""){
   const btn=form.querySelector("#oaSave");btn.disabled=true;btn.textContent="Saving appointment…";
   try{
    const input=new FormData(form);
-   await requestSchedule(which,"book",{agency:which,agent_id:agent,client_id:mode==="existing"?selectedClient?.id:null,person_name:mode==="existing"?clientInput.value:input.get("person_name"),person_phone:input.get("person_phone"),event_type:input.get("event_type"),date:dt,time,title:input.get("title"),notes:input.get("notes")});
+   await requestSchedule(which,"book",{agency:which,agent_id:agent,client_id:mode==="existing"?selectedClient?.id:null,person_name:mode==="existing"?clientInput.value:input.get("person_name"),person_phone:mode==="existing"?(selectedClient?.phone||input.get("person_phone")):input.get("person_phone"),event_type:input.get("event_type"),date:dt,time,title:input.get("title"),notes:input.get("notes")});
    calendarRanges.clear();ocCloseEntry();toast("Appointment saved to "+(which==="office"?officeCalendar.label:LABEL[which]));
    if(tab==="calendar"){calendarLoading=true;showCalendar();await fetchCalendar();showCalendar();}
    else if(tab==="dashboard"){await loadDashboardCounts();}
@@ -1869,7 +1873,28 @@ function ocOpenAppointmentForm(prefillDay,phoneHint=""){
   finally{if(btn.isConnected){btn.disabled=false;btn.textContent="Add to Calendar"}}
  };
  const person=tab==='calendar'?ocSelectedCalendar():null;
- if(tab==='calendar'){
+ if(context){
+  const scope=context.agency,c=context.client;
+  const saveBtn=form.querySelector("#oaSave");
+  saveBtn.disabled=true;agencyEl.value=scope;agencyEl.disabled=true;agentEl.disabled=true;clientInput.disabled=true;existingBtn.disabled=true;newBtn.disabled=true;
+  const initialize=async()=>{
+   try{
+    if(!c?.id||!c.assigned_agent_id||!connected[scope]||!['arctos','platinum'].includes(scope))throw Error("This client does not have a verified agency and assigned agent.");
+    await agencyEl.onchange();
+    if(!form.isConnected)return;
+    if(agencyEl.value!==scope||!Array.from(agentEl.options).some(o=>o.value===c.assigned_agent_id))throw Error("The assigned agent is unavailable in this agency.");
+    agentEl.value=c.assigned_agent_id;
+    currentAgent=agentEl.value;
+    mode="existing";selectAppointmentClient(c);
+    // Keep the review's agency, assigned agent and original client together.
+    agencyEl.disabled=true;agentEl.disabled=true;clientInput.disabled=true;clientInput.readOnly=true;existingBtn.disabled=true;newBtn.disabled=true;
+    if(!form.querySelector("#oaTitle").value)form.querySelector("#oaTitle").value=clientInput.value;
+    await checkSlots();
+    if(form.isConnected)saveBtn.disabled=false;
+   }catch(e){if(form.isConnected){errorEl.textContent=e.message||"Could not verify the linked appointment.";agencyEl.disabled=true;agentEl.disabled=true;clientInput.disabled=true;existingBtn.disabled=true;newBtn.disabled=true;saveBtn.disabled=true;}}
+  };
+  void initialize();
+ }else if(tab==='calendar'){
   const scope=calendarAgency;agencyEl.value=scope;
   Promise.resolve(agencyEl.onchange()).then(()=>{
    if(!agentEl.isConnected||agencyEl.value!==scope)return;
