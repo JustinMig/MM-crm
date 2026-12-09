@@ -1,3 +1,4 @@
+import {officeAthenaStageOne} from "./office-athena-stage-one.ts";
 import {officeMedicareWorkspace} from "./office-medicare-workspace.ts";
 // @ts-nocheck -- Supabase Edge Function is compiled by Deno, not the Next.js TypeScript project.
 import {mutateOfficeCalendar} from "./office-calendar-mutations.ts";
@@ -232,6 +233,7 @@ async function officeProtected(sb:ReturnType<typeof admin>,kind:string,id:string
 async function perform(action:string,data:any,actor:{id:string;email:string;permission:any},authorization:string){
  const sb=admin();
  if(action==="medicare_workspace")return await officeMedicareWorkspace({sb},data);
+ if(action==="medicare_stage_one_open"||action==="medicare_stage_one_save")return await officeAthenaStageOne({sb,actor,scope:SCOPE,log},action,data);
  if(action==="backup_index"||action==="backup_clients"||action==="backup_identity")return backupAgency({sb,scope:SCOPE,actor,log,officeProtected},action,data);
  if(action==="client_directory"){
   const agentId=data.agent_id;
