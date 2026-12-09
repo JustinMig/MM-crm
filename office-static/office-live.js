@@ -1661,6 +1661,56 @@ function ocClientDetailMarkup(details,a,id,overviewOnly=false){
    ocClientRecords(ds("client_sms_messages"),"No text message history saved."),"activity");
  return {reviewMarkup,overviewOther,coverage,medical,notes};
 }
+function ocOpenClientCallData(a,id,c){
+ if(!connected[a]||!id||!activeClient||activeClient.agency!==a||String(activeClient.id)!==String(id))return;
+ const existing=document.querySelector('dialog.oc-client-call-dialog');if(existing){existing.focus();return;}
+ const phone=officePhoneDigits(c.phone), raw=String(c.phone||"").replace(/\D/g,""), number=raw.length===10?"1"+raw:raw;
+ const name=[c.first_name,c.last_name].filter(Boolean).join(" ")||"Client";
+ const dialog=document.createElement("dialog");dialog.className="oc-client-call-dialog";
+ dialog.innerHTML='<div class="oc-call-head"><div><div class="eyebrow">RingCentral</div><h2>'+esc(name)+' — Call Data</h2><p>'+esc(LABEL[a])+' · '+esc(c.phone||"No phone saved")+'</p></div><div class="oc-call-actions"><button type="button" class="outline" data-oc-call-refresh>Refresh</button><button type="button" class="outline" data-oc-call-close>Close</button></div></div><p class="muted" data-oc-call-status role="status"></p><div class="oc-call-list" data-oc-call-list></div>';
+ if(/^1\d{10}$/.test(number)){
+  const ios=/iPad|iPhone|iPod/i.test(navigator.userAgent)||(/^Mac/i.test(navigator.platform||"")&&(navigator.maxTouchPoints||0)>1);
+  const apple=!ios&&(/Macintosh|Mac OS X/i.test(navigator.userAgent)||/^Mac/i.test(navigator.platform||""));
+  const link=document.createElement("a");link.className="primary oc-call-link";link.textContent="Call in RingCentral";link.href=apple?"tel:+"+number:"https://app.ringcentral.com/r/call?number="+encodeURIComponent(number);
+  if(!apple){link.target="_blank";link.rel="noopener noreferrer";}dialog.querySelector(".oc-call-actions").prepend(link);
+ }
+ document.body.append(dialog);dialog.showModal();
+ const status=dialog.querySelector("[data-oc-call-status]"),list=dialog.querySelector("[data-oc-call-list]"),refreshButton=dialog.querySelector("[data-oc-call-refresh]"),urls=new Set();
+ const release=()=>{for(const url of urls)URL.revokeObjectURL(url);urls.clear();};
+ dialog.querySelector("[data-oc-call-close]").onclick=()=>dialog.close();
+ dialog.addEventListener("close",()=>{release();dialog.remove();});
+ const matches=(r,kind)=>{
+  const scope=String(r.agency||r.agency_key||r.client_agency||"").toLowerCase().replace(/[^a-z]/g,"");
+  if(scope&&["arctos","platinum","platinumfinancial"].includes(scope)&&scope!==(a==="arctos"?"arctos":"platinum")&&!(a==="platinum"&&scope==="platinumfinancial"))return false;
+  if(r.client_id&&String(r.client_id)!==String(id))return false;
+  if(r.client_id&&String(r.client_id)===String(id))return true;
+  return !!phone&&officePhoneDigits(officePhoneSourceNumber(r,kind))===phone;
+ };
+ async function load(sync=false){
+  refreshButton.disabled=true;status.textContent=sync?"Refreshing RingCentral…":"Loading saved Office call data…";let syncError="";
+  try{
+   if(sync)try{await officePhoneSync();}catch(e){syncError=" Refresh failed: "+String(e.message||e);}
+   const data=await officePhoneRPC("office_phone_feed",{});
+   if(!dialog.isConnected)return;
+   const rows=[...(Array.isArray(data.calls)?data.calls:[]).map(row=>({kind:"call",row,at:row.started_at})),...(Array.isArray(data.voicemails)?data.voicemails:[]).map(row=>({kind:"voicemail",row,at:row.received_at}))].filter(x=>matches(x.row,x.kind)).sort((x,y)=>new Date(y.at)-new Date(x.at));
+   release();list.innerHTML=rows.map(({kind,row:r,at})=>{
+    const type=kind==="voicemail"?"Voicemail":officePhoneCategory(r)==="outbound"?"Outbound":officePhoneCategory(r)==="missed"?"Missed call":"Inbound";
+    const date=at?new Date(at).toLocaleString("en-US",{timeZone:"America/Chicago"}):"";
+    const duration=Number(r.duration_seconds)||0,play=kind==="voicemail"?r.audio_attachment_id:r.recording_id;
+    return '<article class="office-phone-card"><div class="office-phone-card-top"><strong>'+esc(type)+'</strong><span>'+esc(date)+'</span></div><div class="office-phone-meta"><span>'+esc(officePhoneSourceNumber(r,kind))+'</span><span>'+esc(r.result||"")+'</span><span>'+Math.floor(duration/60)+":"+String(duration%60).padStart(2,"0")+'</span></div>'+(r.staff_note?'<p>'+esc(r.staff_note)+'</p>':'')+(play?'<div data-oc-call-audio><button type="button" class="outline" data-oc-call-play data-kind="'+kind+'" data-id="'+esc(r.id)+'">Play '+(kind==="voicemail"?"Voicemail":"Recording")+'</button></div>':'')+'</article>';
+   }).join("")||'<p class="empty">No matching calls or voicemails in the saved Office phone records.</p>';
+   status.textContent=rows.length+" matching saved Office phone records."+(!phone?" No saved phone number; only linked records are shown.":"")+syncError;
+   list.querySelectorAll("[data-oc-call-play]").forEach(btn=>btn.onclick=async()=>{
+    btn.disabled=true;const wrap=btn.parentElement;
+    try{const blob=await officePhoneGetRecording(btn.dataset.kind,btn.dataset.id);if(!wrap.isConnected)return;const url=URL.createObjectURL(blob);urls.add(url);const audio=document.createElement("audio");audio.controls=true;audio.src=url;wrap.replaceChildren(audio);audio.play().catch(()=>{});}
+    catch(e){if(btn.isConnected){btn.disabled=false;status.textContent=e.message||"Recording unavailable.";}}
+   });
+  }catch(e){if(dialog.isConnected)status.textContent=e.message||"Could not load call data.";}
+  finally{if(dialog.isConnected)refreshButton.disabled=false;}
+ }
+ refreshButton.onclick=()=>load(true);void load();
+}
+
 async function openClient(a,id,selectedTab="overview"){
  const dlg=document.getElementById("dialog");
  if(!dlg||!["arctos","platinum"].includes(a)||!connected[a])return;
@@ -1695,8 +1745,9 @@ async function openClient(a,id,selectedTab="overview"){
   const root=dlg.querySelector(".oc-arctos-client-dialog");
   if(progressive)root.dataset.officeProgressive="true";
   currentView=root;
-  const textButton=document.createElement('button');textButton.type='button';textButton.className='outline';textButton.textContent='Text';textButton.dataset.officeText=String(id);
-  textButton.onclick=()=>window.officeSms?.open(a,id);root.querySelector('.oc-client-modal-header')?.insertBefore(textButton,root.querySelector('[data-office-client-close]'));
+  const communications=document.createElement('footer');communications.className='oc-client-communications-footer';communications.innerHTML='<button type="button" class="outline" data-office-text>Text Client</button><button type="button" class="outline" data-office-call-data>☎ Call Data</button>';root.append(communications);
+  communications.querySelector('[data-office-text]').onclick=()=>{if(window.officeSms?.open)window.officeSms.open(a,id);else toast("Text messaging is unavailable.");};
+  communications.querySelector('[data-office-call-data]').onclick=()=>ocOpenClientCallData(a,id,activeClient?.client||c);
 
   window.officeArctosOverviewMount?.(root,c);
   ocClientBindTabs(root,selectedTab);
