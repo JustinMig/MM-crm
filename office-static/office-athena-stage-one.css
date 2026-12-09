@@ -331,3 +331,12 @@
 .at-old-plan-details h3{margin:0 0 12px;color:#1a3446;font-size:16px}
 .at-old-plan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 @media(max-width:600px){.at-old-plan-grid{grid-template-columns:1fr}}
+
+/* Office Medicare Workspace home: match the agency grid, without affecting review forms. */
+#officeMedicareHost > #athena-medicare-host {width:100%;max-width:none}
+#officeMedicareHost > #athena-medicare-host > .at-home-grid {width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#officeMedicareHost > #athena-medicare-host .at-start-card[data-om-direct] {width:100%;min-width:0;min-height:92px;padding:12px;gap:3px;align-items:center;justify-content:center;text-align:center;border-radius:12px;overflow-wrap:anywhere}
+#officeMedicareHost > #athena-medicare-host .at-start-card[data-om-direct] strong {font-size:16px}
+#officeMedicareHost > #athena-medicare-host .at-start-card[data-om-direct] small {max-width:none;line-height:1.3}
+#officeMedicareHost > #athena-medicare-host .at-start-card[data-om-direct] .at-card-link {margin-top:0}
+#officeMedicareHost > #athena-medicare-host .at-start-card[data-om-direct="saved"] {grid-column:1/-1;min-height:64px;padding:8px 12px}
