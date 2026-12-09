@@ -22,3 +22,17 @@
 
 /* Client Directory now has three summary cards. */
 #main .office-client-lookup .client-summary-grid{grid-template-columns:repeat(3,minmax(0,1fr));max-width:570px}
+
+/* Shared client-record communications footer and RingCentral history popup. */
+#dialog .oc-arctos-client-dialog:has(#editClient){grid-template-rows:auto minmax(0,1fr) auto}
+#dialog .oc-client-communications-footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:10px 16px max(10px,env(safe-area-inset-bottom));border-top:1px solid #d7e0e7;background:#fff}
+.oc-client-call-dialog{padding:0;border:1px solid #cbd5e1;border-radius:16px;width:min(880px,calc(100vw - 24px));max-height:calc(100dvh - 24px);background:#fff;color:#243c4d}
+.oc-client-call-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+.oc-client-call-dialog::backdrop{background:#14294399}
+.oc-call-head{padding:16px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;border-bottom:1px solid #d7e0e7;background:#f7f9fa}
+.oc-call-head h2,.oc-call-head p{margin:4px 0}
+.oc-call-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.oc-call-link{display:inline-flex;align-items:center;text-decoration:none;padding:10px 12px;border-radius:8px;background:#246857;color:#fff;font-weight:700}
+.oc-client-call-dialog>[data-oc-call-status]{padding:8px 16px;margin:0}
+.oc-call-list{overflow:auto;min-height:0;padding:12px 16px;display:grid;gap:8px}
+@media(max-width:600px){.oc-client-call-dialog{width:calc(100vw - 12px);max-height:calc(100dvh - 12px)}#dialog .oc-client-communications-footer{justify-content:stretch}#dialog .oc-client-communications-footer button{flex:1}}
