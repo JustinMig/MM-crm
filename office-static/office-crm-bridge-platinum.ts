@@ -1,3 +1,4 @@
+import {officeMedicareWorkspace} from "./office-medicare-workspace.ts";
 // @ts-nocheck -- Supabase Edge Function is compiled by Deno, not the Next.js TypeScript project.
 import {officeCampaignCenter} from "./office-campaign-center.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.0";
@@ -229,6 +230,7 @@ async function officeProtected(sb:ReturnType<typeof admin>,kind:string,id:string
 
 async function perform(action:string,data:any,actor:{id:string;email:string;permission:any}){
  const sb=admin();
+ if(action==="medicare_workspace")return await officeMedicareWorkspace({sb},data);
  if(action==="backup_index"||action==="backup_clients"||action==="backup_identity")return backupAgency({sb,scope:SCOPE,actor,log,officeProtected},action,data);
  if(action==="sms_context"){
   const requested=String(data.client_id||'');
