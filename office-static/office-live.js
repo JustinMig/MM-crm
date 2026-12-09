@@ -191,8 +191,8 @@ async function openOfficeDirectReview(selection,kind,clientId,reviewId,returnKin
    label:LABEL[a],agentName:selection.agentName,request:(action,params)=>request(a,action,params),
    active:()=>active()&&host.isConnected,
    back:()=>{officeAthenaEditor=null;drawOfficeDirectPicker(returnKind,selection);},
-   saved:(stage,response)=>{officeAthenaEditor=null;toast(stage==='completed'?'Medicare review completed.':response?.created_client?'New client and Medicare intake saved.':'Medicare review saved.');
-    if(response?.created_client)void openOfficeDirectReview(selection,kind,response.client_id,response.id,'saved');
+   saved:(stage,response)=>{officeAthenaEditor=null;toast(stage==='office_stage_two'?'Review sent to '+selection.agentName+' — Stage Two Medicare Intake.':response?.created_client?'New client and Medicare intake saved.':'Saved to Medicare Reviews.');
+    if(stage==='office_stage_two'){resetOfficeMedicare();void loadOfficeMedicare();}
     else drawOfficeDirectPicker('saved',selection);
    },
    files:client=>void openClient(a,client.id,'files'),
