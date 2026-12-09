@@ -72,7 +72,7 @@ export async function officeAthenaStageOne({sb,actor,scope,log},action,data){
  const values={first_name:client.first_name,last_name:client.last_name,dob:client.date_of_birth,phone:client.phone,email:client.email,address:client.address1,city:client.city,state:client.state,zip:client.zip_code,county:client.county,gender:client.gender,veteran:client.veteran===true?'yes':client.veteran===false?'no':'',overview_notes:client.notes,part_a:d.part_a_date,part_b:d.part_b_date,medicaid_level:d.medicaid_level,sunfire_code:d.sunfire_code,current_carrier:current.carrier,current_plan:current.plan_name,current_plan_id:current.plan_id,current_member_id:current.member_id,current_plan_type:current.plan_type,current_premium:current.premium,old_plan_carrier:client.old_plan_carrier,old_plan_id:client.old_plan_id,old_plan_member_id:client.old_plan_member_id,old_plan_year:client.old_plan_year,review_date:today};
  const saved=review?.form_data||{};
  const form={};for(const key of allowedFields){const v=saved[key];form[key]=textValue(v===undefined||v===null||v===''?(values[key]??''):v);}
- form.overview_notes=String(client.notes||saved.overview_notes||'');
+ form.overview_notes=String(direct&&review&&Object.hasOwn(saved,'overview_notes')?saved.overview_notes??'':client.notes||saved.overview_notes||'');
  const lists={
   doctors:doctors.map(x=>({crm_id:x.id,name:x.doctor_name||'',specialty:x.specialty||'',city:x.city||'',state:x.state||'',network:x.notes||''})),
   medications:medications.filter(x=>x.status!=='inactive').map(x=>({crm_id:x.id,name:x.medication_name||'',strength:x.strength||x.dosage||'',frequency:x.frequency||'',notes:x.notes||''})),
@@ -98,7 +98,7 @@ export async function officeAthenaDirect(ctx,action,data){
   }
   for(let i=0;i<ids.length;i+=75){
    for(let offset=0;;offset+=250){
-    const page=await get(sb.from('athena_medicare_reviews').select('id,client_id,full_name,review_kind,workflow_status,updated_at').in('client_id',ids.slice(i,i+75)).neq('workflow_status','completed').order('updated_at',{ascending:false}).order('id').range(offset,offset+249));
+    const page=await get(sb.from('athena_medicare_reviews').select('id,client_id,full_name,review_kind,workflow_status,updated_at').in('client_id',ids.slice(i,i+75)).neq('workflow_status','completed').is('office_stage_two_at',null).order('updated_at',{ascending:false}).order('id').range(offset,offset+249));
     rows.push(...page);if(page.length<250)break;
    }
   }
@@ -115,10 +115,11 @@ export async function officeAthenaDirect(ctx,action,data){
   return {rows:await get(q.order('last_name').limit(50))};
  }
  if(action==='medicare_direct_save'){
-  if(!uuid(data.client_id)||!uuid(data.review_id)||!['new_intake','annual_review'].includes(data.kind)||typeof data.new_client!=='boolean'||typeof data.complete!=='boolean')throw Error('Invalid review context');
+  if(!uuid(data.client_id)||!uuid(data.review_id)||!['new_intake','annual_review'].includes(data.kind)||typeof data.new_client!=='boolean'||typeof data.complete!=='boolean'||(data.send_stage_two!==undefined&&typeof data.send_stage_two!=='boolean')||data.complete)throw Error('Invalid review context');
   const form=sanitize(data.form);
-  const result=await sb.rpc('office_save_athena_direct',{p_client:data.client_id,p_agent:agent,p_review:data.review_id,p_expected:data.review_updated_at||null,p_kind:data.kind,p_new_client:data.new_client,p_complete:data.complete,p_form:form,p_actor:actor.id,p_agency:scope});
-  if(result.error){const m=String(result.error.message||'');const known=['A matching client already exists. Select the existing client instead','First and last names are required','The review changed. Reopen the saved review','Complete this AEP review through its assigned stage','Client assignment could not be verified','Save the new intake draft before completing it'];throw Error(known.includes(m)?m:'Could not save the review. Reopen saved reviews to check whether it was saved before retrying.');}
+  const args={p_client:data.client_id,p_agent:agent,p_review:data.review_id,p_expected:data.review_updated_at||null,p_kind:data.kind,p_new_client:data.new_client,p_form:form,p_actor:actor.id,p_agency:scope};
+  const result=data.send_stage_two?await sb.rpc('office_send_athena_stage_two',args):await sb.rpc('office_save_athena_direct',{...args,p_complete:false});
+  if(result.error){const m=String(result.error.message||'');const known=['A matching client already exists. Select the existing client instead','First and last names are required','The review changed. Reopen the saved review','Complete this AEP review through its assigned stage','Client assignment could not be verified','Save the new intake draft before completing it','Use the existing AEP review workflow for this client','This client already has a pending Stage Two Medicare Intake. Open the original review'];throw Error(known.includes(m)?m:'Could not save the review. Reopen saved reviews to check whether it was saved before retrying.');}
   return result.data;
  }
  throw Error('Unsupported Athena action');
