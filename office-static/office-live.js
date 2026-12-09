@@ -90,21 +90,21 @@ function shell(){
  document.getElementById("officeNewClient").addEventListener("click",()=>ocOpenNewClientForm());
  document.getElementById("mobileNav").addEventListener("click",()=>document.getElementById("officeSidebar").classList.toggle("open"));
  document.getElementById("filterAgency").addEventListener("change",e=>{agency=e.target.value;if(tab==="clients")clientLookupStatsCache=null;render();if(tab==="clients"){if(clientLookupView!=="search")void loadClientLookupView(clientLookupView);else if(savedSearch)void searchClients(savedSearch);}else if(["calendar","campaigns","dashboard"].includes(tab))loadTab()});
- document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{tab=b.dataset.tab;if(tab==="medicare")resetOfficeMedicare();if(tab==="calendar")openOfficeCalendar();if(tab==="campaigns")resetCampaignPicker();if(tab==="leads")resetLeadPicker();document.getElementById("officeSidebar").classList.remove("open");shell();render();loadTab()}));
+ document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{if(officeAthenaEditor&&!officeAthenaEditor.canLeave())return;officeAthenaEditor=null;tab=b.dataset.tab;if(tab==="medicare")resetOfficeMedicare();if(tab==="calendar")openOfficeCalendar();if(tab==="campaigns")resetCampaignPicker();if(tab==="leads")resetLeadPicker();document.getElementById("officeSidebar").classList.remove("open");shell();render();loadTab()}));
 }
 function toast(v){const e=document.getElementById("alert");if(!e)return;e.textContent=v;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),3500)}
 function head(title,subtitle){return '<div class="page-heading"><div><div class="eyebrow">OFFICE WORKSPACE</div><h1>'+esc(title)+'</h1><p>'+esc(subtitle)+'</p></div></div>'}
 var dashboardTotals={appointments:0,campaigns:0},dashboardRequestId=0;
 function available(){return Object.keys(ENDPOINTS).filter(a=>connected[a]&&(agency==="all"||agency===a))}
 
-let officeMedicareAgency='',officeMedicareView='summary',officeMedicareTicket=0;
+let officeMedicareAgency='',officeMedicareView='summary',officeMedicareTicket=0,officeAthenaEditor=null,officeMedicareCycle=null;
 const officeMedicareCategories=[
  ['clients','AEP Review Clients','#dbeafe','#173d70','#93b8e6'],
  ['non_clients','AEP Review Non-clients','#fef0ce','#70480b','#e9c575'],
  ['completed','Medicare Reviews Completed','#d9f2e3','#205b38','#86c6a0'],
  ['excluded','No Review Needed or Do Not Contact','#cce9bd','#184b28','#69a95e']
 ];
-function resetOfficeMedicare(){officeMedicareAgency='';officeMedicareView='summary';officeMedicareTicket++;}
+function resetOfficeMedicare(){officeMedicareAgency='';officeMedicareView='summary';officeMedicareTicket++;officeAthenaEditor=null;officeMedicareCycle=null;}
 function officeMedicareMarkup(){
  return head('Medicare Workspace','')+'<section id="officeMedicareHost"></section>';
 }
@@ -119,7 +119,27 @@ function officeMedicareRows(host,rows,stages){
   host.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px"><section class="panel" style="min-width:0"><h3>Stage One — Client Intake / Update ('+one.length+')</h3>'+rowList(one)+'</section><section class="panel" style="min-width:0"><h3>Stage Two — Client Sign Up ('+two.length+')</h3>'+rowList(two)+'</section></div>';
  }else host.innerHTML='<section class="panel">'+rowList(rows)+'</section>';
  const a=officeMedicareAgency;
- host.querySelectorAll('[data-om-client]').forEach(b=>b.onclick=()=>{if(connected[a])void openClient(a,b.dataset.omClient);});
+ host.querySelectorAll('[data-om-client]').forEach(b=>b.onclick=()=>{if(!connected[a])return;const row=rows.find(r=>r.id===b.dataset.omClient);if(stages&&row&&row.stage!=='signup')void openOfficeAthenaStageOne(a,row.id);else void openClient(a,b.dataset.omClient);});
+}
+async function openOfficeAthenaStageOne(a,id){
+ const outer=document.getElementById('officeMedicareHost'),ticket=++officeMedicareTicket,queue=officeMedicareView,cycle=officeMedicareCycle;
+ if(!outer||!connected[a]||!['clients','non_clients'].includes(queue))return;
+ outer.innerHTML='<section class="panel"><button type="button" class="outline" data-office-at-cancel>← Back to AEP list</button><p role="status">Loading Athena Medicare review…</p></section>';
+ outer.querySelector('[data-office-at-cancel]').onclick=()=>void loadOfficeMedicare();
+ try{
+  const ctx=await request(a,'medicare_stage_one_open',{client_id:id,queue,cycle});
+  if(ticket!==officeMedicareTicket||tab!=='medicare'||!outer.isConnected)return;
+  if(!ctx.client||ctx.client.id!==id||!ctx.form||typeof window.officeAthenaStageOneEditor!=='function')throw Error('The review could not be opened.');
+  const host=document.createElement('div');outer.replaceChildren(host);
+  officeAthenaEditor=window.officeAthenaStageOneEditor(host,ctx,{
+   label:LABEL[a],request:(action,params)=>request(a,action,params),
+   active:()=>ticket===officeMedicareTicket&&tab==='medicare'&&host.isConnected,
+   back:()=>{officeAthenaEditor=null;void loadOfficeMedicare();},
+   saved:stage=>{officeAthenaEditor=null;toast(stage==='signup'?'Review sent to Stage Two.':stage==='excluded'?'Client moved to No Review Needed or Do Not Contact.':'Stage One review saved.');void loadOfficeMedicare();},
+   files:(client,b)=>void openClient(a,client.id,'files'),
+   appointment:client=>ocOpenAppointmentForm(undefined,client.phone||'')
+  });
+ }catch(error){if(ticket!==officeMedicareTicket||tab!=='medicare'||!outer.isConnected)return;outer.querySelector('[role="status"]').textContent=error.message||'Could not open Athena. Return to the list to retry.';}
 }
 async function loadOfficeMedicare(){
  const host=document.getElementById('officeMedicareHost'),ticket=++officeMedicareTicket;
@@ -134,6 +154,7 @@ async function loadOfficeMedicare(){
  try{
   const result=await request(a,'medicare_workspace',{view:v});
   if(ticket!==officeMedicareTicket||tab!=='medicare'||!host.isConnected)return;
+  officeMedicareCycle=result.cycle;
   content.classList.remove('loading-state');
   if(v==='summary'){
    content.innerHTML='<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+officeMedicareCategories.map(([key,label,bg,ink,border])=>'<button type="button" data-om-view="'+key+'" style="box-sizing:border-box;min-width:0;min-height:86px;display:grid;align-content:center;justify-items:center;gap:4px;padding:6px;text-align:center;white-space:normal;overflow-wrap:anywhere;border:1px solid '+border+';border-radius:10px;background:'+bg+';color:'+ink+';font:inherit;cursor:pointer"><strong style="font-size:1.2rem">'+esc(Number(result.counts?.[key]||0).toLocaleString('en-US'))+'</strong><strong>'+esc(label)+'</strong><small>'+esc(result.cycle)+'</small></button>').join('')+'</div>';
