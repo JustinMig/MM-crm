@@ -148,3 +148,6 @@
 #dialog .oc-arctos-client-dialog [data-office-arctos-overview]{color-scheme:light;color:var(--arctos-ink);background:var(--arctos-surface-soft)}
 #dialog .oc-arctos-client-dialog [data-office-arctos-overview] > .office-tab-save-footer{position:sticky;bottom:0;z-index:25;margin-top:16px}
 #dialog .oc-arctos-client-dialog [data-office-arctos-overview] > .office-tab-save-footer [role=status]{font-size:12px;color:var(--arctos-muted)}
+
+/* Office client product/status tile labels: white on existing dark tiles. */
+#dialog .oc-arctos-client-dialog [data-office-arctos-overview] .client-form .product-choices.client-product-status-box label,#dialog .oc-arctos-client-dialog [data-office-arctos-overview] .client-form .product-choices.client-product-status-box label span{color:#fff!important}

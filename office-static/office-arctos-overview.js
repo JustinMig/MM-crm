@@ -24,6 +24,14 @@ window.officeArctosOverviewMount=(root,client)=>{
   if(event.target.matches('[data-office-product]')&&event.target.checked)field('deceased').checked=false;
   form.querySelectorAll('[data-banking-panel]').forEach(el=>el.hidden=el.dataset.bankingPanel!==field('banking_payment_method').value);
  });
+ const medicare=field('product_medicare'), reviewBox=document.createElement('section');
+ reviewBox.className='client-review-checkoff';reviewBox.dataset.officeAepReviewBox='';
+ reviewBox.innerHTML='<label style="font-weight:600;font-size:13px;white-space:normal"><input type="checkbox" name="needs_aep_medicare_review"> <span>Need to Review Medicare During AEP</span></label>';
+ const reviewFlag=reviewBox.querySelector('input');reviewFlag.checked=client.needs_aep_medicare_review===true;
+ form.querySelector('[data-client-review-manual]').closest('.client-review-checkoff').after(reviewBox);
+ const syncAepReviewBox=()=>{const hide=!!medicare.checked;if(hide)reviewFlag.checked=false;reviewBox.hidden=hide;reviewBox.style.display=hide?'none':'';};
+ form.addEventListener('change',event=>{if(event.target.matches('[data-office-product],[data-office-deceased]'))syncAepReviewBox();});
+ syncAepReviewBox();
  const summary=()=>{
   form.querySelector('[data-client-summary-name]').textContent=[field('first_name').value,field('last_name').value].filter(Boolean).join(' ')||'Client information';
   const dob=field('date_of_birth').value,parsed=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(dob);let age='';

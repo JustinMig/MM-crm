@@ -1,4 +1,5 @@
 // @ts-nocheck -- Supabase Edge Function runs on Deno.
+import {createOfficeAuthorizer} from "./office-auth.ts";
 import {createClient} from "npm:@supabase/supabase-js@2.57.0";
 const SCOPE="office";
 const MM="https://aefdewkiqgiwkquklnvr.supabase.co";
@@ -6,19 +7,13 @@ const PUBLIC="sb_publishable_3dEzyrV3AvaxDMQDMTsvKw_mT7M_vqx";
 const officeOrigins=new Set(["https://office.mayerig.com","https://office-crm-sand.vercel.app"]);
 const uuid=s=>/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(String(s||""));
 const sb=()=>createClient(Deno.env.get("SUPABASE_URL")||"",Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"",{auth:{persistSession:false,autoRefreshToken:false}});
+const authorize=createOfficeAuthorizer({url:MM,publicKey:PUBLIC,scope:SCOPE});
 async function actor(req){
- const h=req.headers.get("authorization")||"";
- if(!/^Bearer\s+\S+$/i.test(h))throw Error("Sign in required");
- const headers={apikey:PUBLIC,authorization:h,accept:"application/json"};
- const id=await fetch(MM+"/auth/v1/user",{headers,cache:"no-store"});
- if(!id.ok)throw Error("Session expired");
- const user=await id.json();if(!uuid(user.id))throw Error("Invalid identity");
- const acl=await fetch(MM+"/rest/v1/office_crm_access?select=active,can_edit,arctos_access,platinum_access&user_id=eq."+user.id,{headers,cache:"no-store"});
- if(!acl.ok)throw Error("Permission check unavailable");
- const list=await acl.json(),a=list?.[0];
- if(!a?.active||!a.can_edit||(SCOPE==="arctos"&&!a.arctos_access)||(SCOPE==="platinum"&&!a.platinum_access))throw Error("Office scheduling is not authorized");
+ const user=await authorize(req);
+ if(!user.permission.can_edit)throw Error("Office scheduling is not authorized");
  return user.id;
 }
+
 async function read(p){const {data,error}=await p;if(error)throw Error(error.message||"Database operation failed");return data;}
 async function validAgent(db,id){
  if(!uuid(id))throw Error("Choose an agent or staff member");
@@ -140,6 +135,6 @@ Deno.serve(async req=>{
  }catch(e){let m=e instanceof Error?e.message:"Request failed";
   // Never echo database details or token material, only controlled form/data errors.
   if(m.length>260)m="The scheduling request could not be completed";
-  return json({error:m},/expired|sign in/i.test(m)?401:/permission|authorized/i.test(m)?403:400);
+  return json({error:m},/expired|sign in/i.test(m)?401:/permission|authorized|granted/i.test(m)?403:400);
  }
 });

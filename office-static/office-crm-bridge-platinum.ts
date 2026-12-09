@@ -1,3 +1,4 @@
+import {createOfficeAuthorizer} from "./office-auth.ts";
 import {officeAthenaStageOne,officeAthenaDirect} from "./office-athena-stage-one.ts";
 import {officeMedicareWorkspace} from "./office-medicare-workspace.ts";
 // @ts-nocheck -- Supabase Edge Function is compiled by Deno, not the Next.js TypeScript project.
@@ -19,27 +20,13 @@ const officeOrigins=new Set(["https://office.mayerig.com","https://office-crm-sa
 const SERVICE_URL=Deno.env.get("SUPABASE_URL")||"";
 const SERVICE_KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
 const uuid=(s:unknown)=>/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(s||""));
-const authorizedChanges=new Set(["first_name","last_name","middle_name","phone","email","date_of_birth","gender","address1","address2","city","county","state","zip_code","status","products","notes","spouse","height_feet","height_inches","weight_lbs","smoker","veteran","drivers_license_expiration","drivers_license_state","doctors_section_notes"]);
-const clientSelection=SCOPE==="platinum"?"id,assigned_agent_id,first_name,last_name,middle_name,phone,email,date_of_birth,gender,address1,address2,city,county,state,zip_code,status,products,notes,spouse,height_feet,height_inches,weight_lbs,smoker,veteran,drivers_license_expiration,drivers_license_state,doctors_section_notes":"id,assigned_agent_id,first_name,last_name,phone,email,date_of_birth,gender,address1,address2,city,county,state,zip_code,status,products,notes,spouse,height_feet,height_inches,weight_lbs,smoker,veteran,drivers_license_expiration,drivers_license_state,doctors_section_notes,old_plan_carrier,old_plan_id,old_plan_member_id,old_plan_year";
+const authorizedChanges=new Set(["needs_aep_medicare_review","first_name","last_name","middle_name","phone","email","date_of_birth","gender","address1","address2","city","county","state","zip_code","status","products","notes","spouse","height_feet","height_inches","weight_lbs","smoker","veteran","drivers_license_expiration","drivers_license_state","doctors_section_notes"]);
+const clientSelection=(SCOPE==="platinum"?"id,assigned_agent_id,first_name,last_name,middle_name,phone,email,date_of_birth,gender,address1,address2,city,county,state,zip_code,status,products,notes,spouse,height_feet,height_inches,weight_lbs,smoker,veteran,drivers_license_expiration,drivers_license_state,doctors_section_notes":"id,assigned_agent_id,first_name,last_name,phone,email,date_of_birth,gender,address1,address2,city,county,state,zip_code,status,products,notes,spouse,height_feet,height_inches,weight_lbs,smoker,veteran,drivers_license_expiration,drivers_license_state,doctors_section_notes,old_plan_carrier,old_plan_id,old_plan_member_id,old_plan_year")+",needs_aep_medicare_review";
 const safeMessage=(e:unknown)=>e instanceof Error?e.message:"Request failed";
 authorizedChanges.add("assigned_agent_id");
 function admin(){if(!SERVICE_URL||!SERVICE_KEY)throw Error("Agency secure connection is not configured");return createClient(SERVICE_URL,SERVICE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})}
-async function check(req:Request){
- const header=req.headers.get("authorization")||"";
- if(!/^Bearer\s+\S+$/i.test(header))throw Error("Sign in to Office CRM to continue");
- const token=header.replace(/^Bearer\s+/i,"");
- const h={"apikey":MM_PUBLIC,"Authorization":"Bearer "+token,"Accept":"application/json"};
- const identity=await fetch(MM_URL+"/auth/v1/user",{headers:h,cache:"no-store"});
- if(!identity.ok)throw Error("Office login expired or invalid");
- const person=await identity.json();
- if(!uuid(person.id))throw Error("Invalid office identity");
- const acl=await fetch(MM_URL+"/rest/v1/office_crm_access?select=active,arctos_access,platinum_access,can_edit,can_view_sensitive&user_id=eq."+encodeURIComponent(person.id),{headers:h,cache:"no-store"});
- if(!acl.ok)throw Error("Office permissions are unavailable");
- const list=await acl.json();
- const permission=Array.isArray(list)?list[0]:null;
- if(!permission?.active || !(SCOPE==="arctos"?permission.arctos_access:permission.platinum_access))throw Error("Office access is not granted for this agency");
- return {id:String(person.id),email:String(person.email||""),permission};
-}
+const check=createOfficeAuthorizer({url:MM_URL,publicKey:MM_PUBLIC,scope:SCOPE});
+
 async function q<T>(promise:PromiseLike<{data:T,error:any}>):Promise<T>{const {data,error}=await promise;if(error)throw Error("Agency data request failed");return data}
 async function log(action:string,kind:string,objectId:string|null,actor:string){const sb=admin();await q(sb.from("office_crm_audit").insert({actor_id:actor,agency:SCOPE,operation:action,object_type:kind,object_id:uuid(objectId)?objectId:null}));}
 async function readClient(sb:ReturnType<typeof admin>,id:string,selection=clientSelection){if(!uuid(id))throw Error("Invalid client record");return q(sb.from("clients").select(selection).eq("id",id).maybeSingle())}
@@ -426,6 +413,8 @@ async function perform(action:string,data:any,actor:{id:string;email:string;perm
   }
   if("products" in clean&&(!Array.isArray(clean.products)||clean.products.some((value:unknown)=>!["medicare","life","retirement"].includes(String(value)))))throw Error("Invalid product choices");
   if(clean.status==="deceased"||existing.status==="deceased"&&!clean.status)clean.products=[];
+  if("needs_aep_medicare_review" in clean&&typeof clean.needs_aep_medicare_review!=="boolean")throw Error("Invalid AEP review flag");
+  if(("products" in clean||"needs_aep_medicare_review" in clean)&& (clean.products??existing.products??[]).includes("medicare"))clean.needs_aep_medicare_review=false;
   await q(sb.from("clients").update(clean).eq("id",id).select("id").single());
   await log("update","client",id,actor.id);
   return {saved:true};

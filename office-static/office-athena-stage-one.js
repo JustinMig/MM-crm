@@ -159,11 +159,14 @@ function officeAthenaStageOneEditor(host,ctx,options){
   host.querySelector('.at-eyebrow').textContent='OFFICE / '+options.label.toUpperCase()+' / '+(ctx.kind==='new_intake'?'NEW INTAKE':'ANNUAL REVIEW');
   host.querySelector('.at-hero p').textContent=(ctx.kind==='new_intake'?'New Medicare intake':'Annual Medicare review')+(name?' — '+name:'');
   host.querySelector('[data-office-at-back]').textContent='← Back to Medicare Workspace';
-  host.querySelectorAll('[data-office-at-advance]').forEach(b=>b.textContent=ctx.linked_stage?'Save Review':'Save and Complete');
+  host.querySelectorAll('[data-office-at-draft]').forEach(b=>b.textContent='Save to Medicare Reviews');
+  host.querySelectorAll('[data-office-at-advance]').forEach(b=>{b.textContent='Send to Stage Two Review';if(ctx.linked_stage)b.hidden=true;});
+  const footer=host.querySelector('.at-save-footer'),send=footer.querySelector('[data-office-at-advance]');
+  const draft=document.createElement('button');draft.type='button';draft.className='at-btn at-btn-soft';draft.dataset.officeAtDraft='';draft.textContent='Save to Medicare Reviews';footer.insertBefore(draft,send);
   const linked=host.querySelector('.at-linked');if(newClient){linked.querySelector('small').textContent='NEW CLIENT — ASSIGNED TO '+options.agentName;linked.querySelector('strong').textContent='Enter client information';}
-  host.querySelector('.at-overview p').textContent=newClient?'Save Draft to create the client and intake together in the selected agency. You can then continue editing or complete the review.':'Save the review directly to the selected agency. Existing AEP stage assignments are preserved.';
+  host.querySelector('.at-overview p').textContent=newClient?'Save to Medicare Reviews to create the client and intake for the selected agent, or Send to Stage Two Review to hand it off immediately. To enter encrypted identifiers, save and reopen the draft first.':ctx.linked_stage?'Save changes here, or use the existing AEP workflow to advance this AEP-linked review.':'Save to Medicare Reviews to resume later, or Send to Stage Two Review to hand off this same review to the selected agent. Neither action completes the review.';
   host.querySelector('[data-office-at-outcome]')?.closest('section')?.remove();
-  if(newClient){host.querySelectorAll('[data-office-at-advance]').forEach(b=>b.remove());host.querySelector('.at-attachments')?.remove();host.querySelectorAll('[data-at-soa-text],[data-at-soa-sign],[data-at-soa-view],[data-at-schedule-appointment]').forEach(b=>b.disabled=true);}
+  if(newClient){host.querySelector('.at-attachments')?.remove();host.querySelectorAll('[data-at-soa-text],[data-at-soa-sign],[data-at-soa-view],[data-at-schedule-appointment]').forEach(b=>b.disabled=true);}
  }
  const form=host.querySelector('.at-form'),field=k=>form.elements.namedItem(k);
  const status=host.querySelector('[data-office-at-status]');
@@ -251,16 +254,17 @@ function officeAthenaStageOneEditor(host,ctx,options){
    for(const k of secrets)if(field(k)&&!field(k).disabled)original[k]=field(k).value;
   }
  }
- function busyState(on){busy=on;host.querySelectorAll('[data-office-at-draft],[data-office-at-advance],[data-office-at-outcome],[data-office-at-secure],[data-office-at-back]').forEach(b=>b.disabled=on);}
+ function busyState(on){busy=on;host.querySelectorAll('[data-office-at-draft],[data-office-at-advance],[data-office-at-outcome],[data-office-at-secure],[data-office-at-back]').forEach(b=>b.disabled=on||(newClient&&b.hasAttribute('data-office-at-secure')));}
  async function save(advance=false,outcome=null){
   if(busy||!active())return;
-  if((advance||outcome==="Doesn't Want Help"||outcome==='Do Not Contact')&&!confirm(advance?(direct?(ctx.linked_stage?'Save this review?':'Mark this review complete?'):'Send this review to Stage Two?'):'Move this client to No Review Needed or Do Not Contact?'))return;
+  if(direct&&advance&&ctx.linked_stage){say('Use the existing AEP review workflow for this client.',true);return;}
+  if((advance||outcome==="Doesn't Want Help"||outcome==='Do Not Contact')&&!confirm(advance?(direct?'Send this review to the selected agent’s Stage Two Medicare Intake?':'Send this review to Stage Two?'):'Move this client to No Review Needed or Do Not Contact?'))return;
   busyState(true);say('Saving Athena review securely…');
   try{
    const formData=collect();
    if(advance&&formData.soa_status==='not_signed'&&!formData.soa_reason)throw Error('Record why the Scope of Appointment was not signed.');
    await saveSecure();
-   const response=direct?await options.request('medicare_direct_save',{client_id:client.id,agent_id:client.assigned_agent_id,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,kind:ctx.kind,new_client:newClient,complete:advance&&!ctx.linked_stage,form:formData}):await options.request('medicare_stage_one_save',{client_id:client.id,queue:ctx.queue,cycle:ctx.cycle,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,progress_updated_at:ctx.progress_updated_at,form:formData,outcome,advance});
+   const response=direct?await options.request('medicare_direct_save',{client_id:client.id,agent_id:client.assigned_agent_id,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,kind:ctx.kind,new_client:newClient,complete:false,send_stage_two:advance,form:formData}):await options.request('medicare_stage_one_save',{client_id:client.id,queue:ctx.queue,cycle:ctx.cycle,review_id:ctx.review_id,review_updated_at:ctx.review_updated_at,progress_updated_at:ctx.progress_updated_at,form:formData,outcome,advance});
    if(!response.saved||!response.id)throw Error('Review save was not confirmed.');
    dirty=false;options.saved(response.stage,response); 
   }catch(e){say(e.message||'Could not save review.',true);}finally{busyState(false);}
@@ -280,7 +284,7 @@ function officeAthenaStageOneEditor(host,ctx,options){
   if(b.hasAttribute('data-at-create-appointment')||b.hasAttribute('data-at-schedule-appointment')){if(!newClient)options.appointment(client);return;}
   if(b.hasAttribute('data-office-at-files')||['data-at-soa-text','data-at-soa-sign','data-at-soa-view'].some(k=>b.hasAttribute(k))){options.files(client,b);return;}
  });
- update();if(!newClient){void loadSecure('identifiers');void loadSecure('medicare_gov');}else{secureSave.disabled=true;secureSave.textContent='Save Draft first to enter encrypted identifiers';say('Save Draft to create the linked client before entering secure fields.');}
+ update();if(!newClient){void loadSecure('identifiers');void loadSecure('medicare_gov');}else{secureSave.disabled=true;secureSave.textContent='Save to Medicare Reviews first to enter encrypted identifiers';say('Save to Medicare Reviews and reopen to enter encrypted fields.');}
  return {canLeave:()=>!busy&&(!dirty||confirm('Discard unsaved changes to this review?'))};
 }
 

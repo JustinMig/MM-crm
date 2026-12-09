@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 const source = readFileSync(require.resolve('../office-static/office-schedule-arctos.ts'), 'utf8')
-  .replace(/^import .*$/m, '').split('Deno.serve(')[0];
+  .replace(/^import .*$/gm, '').split('Deno.serve(')[0];
 const justin = '9ca80b13-42e7-46eb-9ad8-c0bb700c6ba9';
 const other = '00000000-0000-4000-8000-000000000001';
 function fixture(shared, local = []) {
@@ -17,7 +17,9 @@ function fixture(shared, local = []) {
     },
     async rpc(name) { writes.push(name); return { data: 'test-id' }; }
   };
-  const run = runInNewContext(source + '\nrun', { AbortSignal, fetch: async (url, init) => {
+  const run = runInNewContext(source + '\nrun', { AbortSignal,
+    createOfficeAuthorizer: () => () => { throw Error('This fixture calls the already-authorized calendar handler.'); },
+    fetch: async (url, init) => {
     http.push({url, init});
     return {ok: shared !== null, json: async () => shared};
   } });

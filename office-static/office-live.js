@@ -6,6 +6,7 @@ var LABEL={arctos:"Arctos",platinum:"Platinum Financial",office:"Office Staff"};
 var AGENT={arctos:"Justin",platinum:"Isaiah",office:"Sheena"};
 var access=null,agency="all",tab="dashboard",activeClient=null,selectedCampaign=null;
 var clientLookupView="search",clientLookupTicket=0,clientLookupController=null,clientLookupPaging={},clientLookupStatsTicket=0,clientLookupStatsCache=null,clientLookupMonthLabel="";
+var officeSessionEpoch=0,officeLoginPending=false,officeRefreshPending=null,clientLookupStatsPending=null,clientLookupStatsGeneration=0;
 var connected={},clients=[],appointments=[],savedSearch="",screen=document.getElementById("office-root"),mobile=false;
 var officePhoneData={calls:[],texts:[],voicemails:[]},officePhoneSection="missed",officePhoneLoading=false;
 var officePhoneSyncMessage="",officePhoneLastSync=0,officePhoneRequestId=0;
@@ -29,25 +30,40 @@ function token(){return access&&access.access_token||""}
 function headers(){return {"Content-Type":"application/json","authorization":"Bearer "+token()}}
 async function officeSmsRequest(payload,retried=false){
  if(!access)throw Error('Sign in first');
+ const sentToken=token(),epoch=officeSessionEpoch;
  const response=await fetch('https://crm.mayerig.com/api/office-sms',{method:'POST',headers:headers(),body:JSON.stringify(payload),cache:'no-store',signal:AbortSignal.timeout(65000)});
- if(response.status===401&&!retried){await refresh();return officeSmsRequest(payload,true)}
- const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.error||'Unable to access office texts.');return data;
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
+ if(response.status===401&&!retried){await refresh(sentToken);if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");return officeSmsRequest(payload,true)}
+ const data=await response.json().catch(()=>({}));if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");if(!response.ok)throw Error(data.error||'Unable to access office texts.');return data;
 }
 window.officeSms?.configure({request:officeSmsRequest,authHeaders:headers,signedIn:()=>!!access,agencies:()=>['arctos','platinum'].filter(a=>connected[a]),openClient});
-async function refresh(){
+async function refresh(sentToken=token()){
  if(!access?.refresh_token)throw Error("Please sign in again");
- let response=await fetch(MM_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{"apikey":PUBLIC_KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:access.refresh_token}),cache:"no-store"});
- if(!response.ok)throw Error("Your session has expired. Please sign in again");
- access=await response.json();
- sessionStorage.setItem("office_login_session",JSON.stringify(access));
+ // Another request may already have rotated the token while this 401 was in flight.
+ if(sentToken!==token())return;
+ if(officeRefreshPending)return officeRefreshPending;
+ const epoch=officeSessionEpoch,refreshToken=access.refresh_token;
+ const pending=(async()=>{
+  const response=await fetch(MM_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{"apikey":PUBLIC_KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refreshToken}),cache:"no-store",signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw Error("Your session has expired. Please sign in again");
+  const renewed=await response.json();
+  if(epoch!==officeSessionEpoch||!access||access.refresh_token!==refreshToken)throw Error("Your session changed. Please try again.");
+  access=renewed;
+  sessionStorage.setItem("office_login_session",JSON.stringify(access));
+ })();
+ officeRefreshPending=pending;
+ try{return await pending;}finally{if(officeRefreshPending===pending)officeRefreshPending=null;}
 }
 async function request(which,action,params={},retried=false,options={}){
  if(!access)throw Error("Sign in first");
+ const sentToken=token(),epoch=officeSessionEpoch;
  let response=await fetch(ENDPOINTS[which],{method:"POST",headers:headers(),body:JSON.stringify({action,...params}),cache:"no-store",signal:options.signal});
- if(response.status===401&&!retried){await refresh();return request(which,action,params,true,options)}
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
+ if(response.status===401&&!retried){await refresh(sentToken);if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");return request(which,action,params,true,options)}
  let body;try{body=await response.json()}catch{throw Error("Invalid reply from "+LABEL[which])}
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
  if(!response.ok)throw Error(body.error||"Unable to access "+LABEL[which]);
- if(action==="save_review_checkoff"&&body.saved){clientLookupStatsCache=null;if(tab==='clients'&&document.getElementById('clientResults')){if(clientLookupView==='search'){void searchClients(savedSearch);void loadClientLookupStats();}else void loadClientLookupView(clientLookupView);}}
+ if(action==="save_review_checkoff"&&body.saved){invalidateClientLookupStats();if(tab==='clients'&&document.getElementById('clientResults')){if(clientLookupView==='search'){void searchClients(savedSearch);void loadClientLookupStats();}else void loadClientLookupView(clientLookupView);}}
  return body;
 }
 window.officeCrmClientBridge=Object.freeze({
@@ -55,13 +71,17 @@ window.officeCrmClientBridge=Object.freeze({
  current:()=>activeClient?{agency:activeClient.agency,id:activeClient.id,client:activeClient.client,details:activeClient.details,errors:activeClient.errors,permissions:connected[activeClient.agency]?.permissions}:null
 });
 async function checkConnections(){
+ const epoch=officeSessionEpoch;
  const res=await Promise.allSettled(["arctos","platinum"].map(which=>request(which,"session")));
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
  connected={};
  for(let i=0;i<2;i++){let which=["arctos","platinum"][i],r=res[i];connected[which]=r.status==="fulfilled"?r.value:null}
  if(!connected.arctos&&!connected.platinum)throw Error("Office sign-in succeeded, but no agency permissions could be verified");
  connected.office={permissions:{edit:true}};
 }
 function showLogin(message=""){
+ officeSessionEpoch++;officeLoginPending=false;officeRefreshPending=null;invalidateClientLookupStats();
+ clientLookupController?.abort();clientLookupTicket++;activeClient=null;clients=[];
  resetOfficeMedicare();
  window.officeSms?.reset?.();
  officePhoneRequestId++;officePhoneLoading=false;officePhoneLastSync=0;officePhoneSyncMessage="";
@@ -89,7 +109,7 @@ function shell(){
  document.getElementById("officeNewAppointment").addEventListener("click",()=>ocOpenAppointmentForm());
  document.getElementById("officeNewClient").addEventListener("click",()=>ocOpenNewClientForm());
  document.getElementById("mobileNav").addEventListener("click",()=>document.getElementById("officeSidebar").classList.toggle("open"));
- document.getElementById("filterAgency").addEventListener("change",e=>{agency=e.target.value;if(tab==="clients")clientLookupStatsCache=null;render();if(tab==="clients"){if(clientLookupView!=="search")void loadClientLookupView(clientLookupView);else if(savedSearch)void searchClients(savedSearch);}else if(["calendar","campaigns","dashboard"].includes(tab))loadTab()});
+ document.getElementById("filterAgency").addEventListener("change",e=>{agency=e.target.value;if(tab==="clients")invalidateClientLookupStats();render();if(tab==="clients"){if(clientLookupView!=="search")void loadClientLookupView(clientLookupView);else if(savedSearch)void searchClients(savedSearch);}else if(["calendar","campaigns","dashboard"].includes(tab))loadTab()});
  document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{if(officeAthenaEditor&&!officeAthenaEditor.canLeave())return;officeAthenaEditor=null;tab=b.dataset.tab;if(tab==="medicare")resetOfficeMedicare();if(tab==="calendar")openOfficeCalendar();if(tab==="campaigns")resetCampaignPicker();if(tab==="leads")resetLeadPicker();document.getElementById("officeSidebar").classList.remove("open");shell();render();loadTab()}));
 }
 function toast(v){const e=document.getElementById("alert");if(!e)return;e.textContent=v;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),3500)}
@@ -191,8 +211,8 @@ async function openOfficeDirectReview(selection,kind,clientId,reviewId,returnKin
    label:LABEL[a],agentName:selection.agentName,request:(action,params)=>request(a,action,params),
    active:()=>active()&&host.isConnected,
    back:()=>{officeAthenaEditor=null;drawOfficeDirectPicker(returnKind,selection);},
-   saved:(stage,response)=>{officeAthenaEditor=null;toast(stage==='completed'?'Medicare review completed.':response?.created_client?'New client and Medicare intake saved.':'Medicare review saved.');
-    if(response?.created_client)void openOfficeDirectReview(selection,kind,response.client_id,response.id,'saved');
+   saved:(stage,response)=>{officeAthenaEditor=null;toast(stage==='office_stage_two'?'Review sent to '+selection.agentName+' — Stage Two Medicare Intake.':response?.created_client?'New client and Medicare intake saved.':'Saved to Medicare Reviews.');
+    if(stage==='office_stage_two'){resetOfficeMedicare();void loadOfficeMedicare();}
     else drawOfficeDirectPicker('saved',selection);
    },
    files:client=>void openClient(a,client.id,'files'),
@@ -202,13 +222,26 @@ async function openOfficeDirectReview(selection,kind,clientId,reviewId,returnKin
 }
 
 function officeMedicareRows(host,rows,stages){
- const rowList=list=>list.length?'<div>'+list.map(c=>'<div style="display:flex;align-items:center;gap:8px;border-top:1px solid #dbe3e8;padding:10px 0"><button type="button" class="link-btn" data-om-client="'+esc(c.id)+'" style="flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere">'+esc([c.first_name,c.last_name].filter(Boolean).join(' ')||'Client')+'</button>'+(c.contact_outcome?'<small style="text-align:right;max-width:45%;overflow-wrap:anywhere">'+esc(c.contact_outcome)+'</small>':'')+'</div>').join('')+'</div>':'<p class="muted">No clients assigned yet.</p>';
- if(stages){
-  const one=rows.filter(r=>r.stage!=='signup'),two=rows.filter(r=>r.stage==='signup');
-  host.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px"><section class="panel" style="min-width:0"><h3>Stage One — Client Intake / Update ('+one.length+')</h3>'+rowList(one)+'</section><section class="panel" style="min-width:0"><h3>Stage Two — Client Sign Up ('+two.length+')</h3>'+rowList(two)+'</section></div>';
- }else host.innerHTML='<section class="panel">'+rowList(rows)+'</section>';
- const a=officeMedicareAgency;
- host.querySelectorAll('[data-om-client]').forEach(b=>b.onclick=()=>{if(!connected[a])return;const row=rows.find(r=>r.id===b.dataset.omClient);if(stages&&row&&row.stage!=='signup')void openOfficeAthenaStageOne(a,row.id);else void openClient(a,b.dataset.omClient);});
+ const a=officeMedicareAgency,v=officeMedicareView;
+ const key='office-aep-stage-one-sort:'+a+':'+v;
+ const keyTwo='office-aep-stage-two-sort:'+a+':'+v;
+ const loadMode=k=>{try{return localStorage.getItem(k)==='county'?'county':'name';}catch{return 'name';}};
+ let mode=loadMode(key),modeTwo=loadMode(keyTwo);
+ const county=c=>String(c.county||'').trim().replace(/\s+county$/i,'');
+ const collator=new Intl.Collator('en-US',{sensitivity:'base',numeric:true});
+ const sorted=(list,sortMode=mode)=>[...list].sort((x,y)=>{if(sortMode==='county'){const cx=county(x),cy=county(y);if(!cx!==!cy)return cx?-1:1;const order=collator.compare(cx,cy);if(order)return order;}return collator.compare(String(x.last_name||''),String(y.last_name||''))||collator.compare(String(x.first_name||''),String(y.first_name||''))||String(x.id).localeCompare(String(y.id));});
+ const rowList=(list,showCounty=false)=>list.length?'<div>'+list.map(c=>'<div style="display:flex;align-items:center;gap:8px;border-top:1px solid #dbe3e8;padding:10px 0"><button type="button" class="link-btn" data-om-client="'+esc(c.id)+'" style="flex:1;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere">'+esc([c.first_name,c.last_name].filter(Boolean).join(' ')||'Client')+(showCounty?'<small style="display:block;color:#536b7c;font-weight:600">'+esc(county(c)||'County not recorded')+'</small>':'')+'</button>'+(c.contact_outcome?'<small style="text-align:right;max-width:45%;overflow-wrap:anywhere">'+esc(c.contact_outcome)+'</small>':'')+'</div>').join('')+'</div>':'<p class="muted">No clients assigned yet.</p>';
+ const sortControlTwo=()=>'<label style="display:flex;gap:8px;align-items:center;margin:10px 0">Sort by <select data-om-sort-two style="max-width:100%;padding:6px;border:1px solid #cbdde8;border-radius:6px"><option value="name"'+(modeTwo==='name'?' selected':'')+'>Name (A–Z)</option><option value="county"'+(modeTwo==='county'?' selected':'')+'>County (A–Z)</option></select></label>';
+ function paint(){
+  if(stages){
+   const one=sorted(rows.filter(r=>r.stage!=='signup')),two=sorted(rows.filter(r=>r.stage==='signup'),modeTwo);
+   host.innerHTML='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px"><section class="panel" style="min-width:0"><h3>Stage One — Client Intake / Update ('+one.length+')</h3><label style="display:flex;gap:8px;align-items:center;margin:10px 0">Sort by <select data-om-sort style="max-width:100%;padding:6px;border:1px solid #cbdde8;border-radius:6px"><option value="name"'+(mode==='name'?' selected':'')+'>Name (A–Z)</option><option value="county"'+(mode==='county'?' selected':'')+'>County (A–Z)</option></select></label>'+rowList(one,true)+'</section><section class="panel" style="min-width:0"><h3>Stage Two — Client Sign Up ('+two.length+')</h3>'+sortControlTwo()+rowList(two,true)+'</section></div>';
+   host.querySelector('[data-om-sort]').onchange=e=>{mode=e.target.value==='county'?'county':'name';try{localStorage.setItem(key,mode);}catch{}paint();};
+   host.querySelector('[data-om-sort-two]').onchange=e=>{modeTwo=e.target.value==='county'?'county':'name';try{localStorage.setItem(keyTwo,modeTwo);}catch{}paint();};
+  }else host.innerHTML='<section class="panel">'+rowList(rows)+'</section>';
+  host.querySelectorAll('[data-om-client]').forEach(b=>b.onclick=()=>{if(!connected[a])return;const row=rows.find(r=>r.id===b.dataset.omClient);if(stages&&row&&row.stage!=='signup')void openOfficeAthenaStageOne(a,row.id);else void openClient(a,b.dataset.omClient);});
+ }
+ paint();
 }
 async function openOfficeAthenaStageOne(a,id){
  const outer=document.getElementById('officeMedicareHost'),ticket=++officeMedicareTicket,queue=officeMedicareView,cycle=officeMedicareCycle;
@@ -418,14 +451,17 @@ function officePhoneMatchDay(day){
  });
 }
 async function officePhoneGetRecording(kind,id,again=false){
+ const sentToken=token(),epoch=officeSessionEpoch;
  const endpoint=officePhoneMediaEndpoint+"?kind="+encodeURIComponent(kind)+"&id="+encodeURIComponent(id);
  const response=await fetch(endpoint,{headers:{Authorization:"Bearer "+token()},cache:"no-store"});
- if(response.status===401&&!again){await refresh();return officePhoneGetRecording(kind,id,true);}
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
+ if(response.status===401&&!again){await refresh(sentToken);if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");return officePhoneGetRecording(kind,id,true);}
  if(!response.ok){
   const payload=await response.json().catch(()=>({}));
   throw Error(payload.error||"RingCentral recording is unavailable ("+response.status+").");
  }
  const file=await response.blob();
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
  if(!file.size)throw Error("RingCentral returned an empty audio file.");
  return file;
 }
@@ -505,22 +541,28 @@ function officePhoneWire(){
  });
 }
 async function officePhoneRPC(fn,args,once=false){
+ const sentToken=token(),epoch=officeSessionEpoch;
  let response=await fetch(MM_URL+"/rest/v1/rpc/"+fn,{
   method:"POST",cache:"no-store",headers:{
    "apikey":PUBLIC_KEY,"authorization":"Bearer "+token(),"Content-Type":"application/json"
   },body:JSON.stringify(args||{})
  });
- if(response.status===401&&!once){await refresh();return officePhoneRPC(fn,args,true)}
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
+ if(response.status===401&&!once){await refresh(sentToken);if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");return officePhoneRPC(fn,args,true)}
  const result=await response.json().catch(()=>({}));
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
  if(!response.ok)throw Error(result.message||result.error||"Could not load phone data.");
  return result;
 }
 async function officePhoneSync(once=false){
+ const sentToken=token(),epoch=officeSessionEpoch;
  const response=await fetch("https://crm.mayerig.com/api/office-ringcentral/sync",{
   method:"POST",cache:"no-store",headers:headers(),signal:AbortSignal.timeout(65000)
  });
- if(response.status===401&&!once){await refresh();return officePhoneSync(true)}
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
+ if(response.status===401&&!once){await refresh(sentToken);if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");return officePhoneSync(true)}
  const result=await response.json().catch(()=>({}));
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
  if(!response.ok)throw Error(result.error||"RingCentral could not be synced.");
  return result;
 }
@@ -629,7 +671,7 @@ async function loadTab(){
 }
 function officeClientLookupDay(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
 var officeLastLookupDay=officeClientLookupDay();
-setInterval(()=>{const day=officeClientLookupDay();if(day===officeLastLookupDay)return;officeLastLookupDay=day;clientLookupStatsCache=null;if(access&&tab==='clients'){void loadClientLookupStats();if(['t65','medicare_reviews'].includes(clientLookupView))void loadClientLookupView(clientLookupView);else if(savedSearch)void searchClients(savedSearch);}},60000);
+setInterval(()=>{const day=officeClientLookupDay();if(day===officeLastLookupDay)return;officeLastLookupDay=day;invalidateClientLookupStats();if(access&&tab==='clients'){void loadClientLookupStats();if(['t65','medicare_reviews'].includes(clientLookupView))void loadClientLookupView(clientLookupView);else if(savedSearch)void searchClients(savedSearch);}},60000);
 function officeClientLookupMarkup(){
  const icons={medicare_reviews:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="m8 12 3 3 5-6"/></svg>',t65:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v5M17 3v5M3 11h18M8 15h8"/></svg>',deceased:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 9h14M7 21h10"/></svg>',birthdays:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M4 14h16M12 10V5M9 5a1.4 1.4 0 0 1 3 0m0 0a1.4 1.4 0 0 1 3 0"/></svg>'};
  return '<section class="office-client-lookup"><section class="client-summary-grid" aria-label="Client record filters">'+['birthdays','deceased','t65'].map(kind=>'<button type="button" class="client-summary-card is-'+kind+'" data-office-client-view="'+kind+'" aria-expanded="false" aria-controls="clientResults" title="'+(kind==='birthdays'?'Open birthdays this month':kind==='medicare_reviews'?'Open completed Medicare reviews':kind==='t65'?'Open T65 clients':'Open deceased client records')+'"><span class="client-summary-icon">'+icons[kind]+'</span><strong data-office-client-count="'+kind+'">—</strong><span class="client-summary-label">'+(kind==='birthdays'?'Birthdays':kind==='medicare_reviews'?'Medicare Review':kind==='t65'?'T65':'Deceased Clients')+'</span></button>').join('')+'</section><p id="clientLookupStatsStatus" class="muted" role="status"></p><section class="panel"><form id="officeClientSearch" class="office-client-search"><label class="search-field"><span aria-hidden="true">⌕</span><input id="clientSearch" aria-label="Search clients" enterkeyhint="search" placeholder="Enter first name, last name, or phone…" value="'+esc(savedSearch)+'"></label><button type="submit" class="primary" id="clientSearchButton">Search</button><button type="button" class="outline" id="clientSearchClear">Clear</button></form><header id="clientLookupArchive" class="client-deceased-head" hidden><div><h2 id="clientLookupTitle"></h2><p id="clientLookupDescription"></p></div><button type="button" class="outline" id="clientLookupBack">← Back to Client Search</button></header><p class="muted" id="countClients" role="status">Search to find clients</p><div class="table-wrap" id="clientResults"><div class="empty">Enter at least two characters to search your client records.</div></div><div class="office-client-more"><button type="button" class="outline" id="clientLookupMore" hidden>Load More</button></div></section></section>';
@@ -642,11 +684,22 @@ function updateClientLookupControls(){
  title.textContent=clientLookupView==='birthdays'?(clientLookupMonthLabel||new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'long',year:'numeric'}).format(new Date()))+' Birthdays':clientLookupView==='medicare_reviews'?'Medicare Review':clientLookupView==='t65'?'T65':'Deceased Clients';
  description.textContent=clientLookupView==='birthdays'?'Clients celebrating birthdays this month. Deceased clients are excluded.':clientLookupView==='medicare_reviews'?'Clients with the Medicare Review checkbox marked complete for the current review year, for the selected agency. Choose All Agencies to combine reviews. Resets each September.':clientLookupView==='t65'?'Clients enter 3 months before their 65th birthday and leave 4 months after it. Deceased clients are excluded.':'Archived client records remain intact, including coverage history, documents and files.';
 }
+function invalidateClientLookupStats(){
+ clientLookupStatsCache=null;clientLookupStatsPending=null;clientLookupStatsGeneration++;clientLookupStatsTicket++;
+}
 async function loadClientLookupStats(){
- const active=available(),key=agency+'|'+active.join(',')+'|'+new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'2-digit',year:'numeric'}).format(new Date()),ticket=++clientLookupStatsTicket;
+ const active=available(),key=officeSessionEpoch+'|'+agency+'|'+active.join(',')+'|'+officeClientLookupDay(),ticket=++clientLookupStatsTicket,generation=clientLookupStatsGeneration;
  if(clientLookupStatsCache?.key===key&&Date.now()-clientLookupStatsCache.time<30000){paintClientLookupStats(clientLookupStatsCache.data);return;}
- const results=await Promise.allSettled(active.map(a=>request(a,'client_lookup',{view:'stats'})));
- if(tab!=='clients'||ticket!==clientLookupStatsTicket||active.join(',')!==available().join(','))return;
+ // Rendering the directory and opening its selected box can request counts together.
+ // Share that read while it runs; a save or agency/session change starts a fresh one.
+ let pending=clientLookupStatsPending;
+ if(!pending||pending.key!==key||pending.generation!==generation){
+  pending={key,generation,promise:Promise.allSettled(active.map(a=>request(a,'client_lookup',{view:'stats'})))};
+  clientLookupStatsPending=pending;
+ }
+ const results=await pending.promise;
+ if(clientLookupStatsPending===pending)clientLookupStatsPending=null;
+ if(!access||tab!=='clients'||ticket!==clientLookupStatsTicket||generation!==clientLookupStatsGeneration||active.join(',')!==available().join(','))return;
  const data={birthdays:0,deceased:0,t65:0,medicare_reviews:0,errors:[]};results.forEach((result,i)=>{if(result.status==='fulfilled'){data.birthdays+=Number(result.value.birthdays)||0;data.deceased+=Number(result.value.deceased)||0;data.t65+=Number(result.value.t65)||0;data.medicare_reviews+=Number(result.value.medicare_reviews)||0;clientLookupMonthLabel=result.value.month_label||clientLookupMonthLabel;}else data.errors.push(LABEL[active[i]]);});
  if(!data.errors.length)clientLookupStatsCache={key,time:Date.now(),data};paintClientLookupStats(data);
 }
@@ -697,7 +750,7 @@ async function deleteClientFromResults(button){
   if(!result.deleted||result.client_id!==id)throw Error('The deletion was not confirmed.');
   clients=clients.filter(c=>c.agency!==which||c.id!==id);
   if(clientLookupPaging[which]){clientLookupPaging[which].total=Math.max(0,clientLookupPaging[which].total-1);clientLookupPaging[which].offset=Math.max(0,clientLookupPaging[which].offset-1);}
-  clientLookupStatsCache=null;
+  invalidateClientLookupStats();
   if(tab==='clients'){paintClientLookupRows(result.warning||'');void loadClientLookupStats();}
  }catch(error){button.disabled=false;button.textContent='Delete';window.alert(error.message||'Unable to delete this client.');}
 }
@@ -1661,6 +1714,7 @@ function ocClientDetailMarkup(details,a,id,overviewOnly=false){
    ocClientRecords(ds("client_sms_messages"),"No text message history saved."),"activity");
  return {reviewMarkup,overviewOther,coverage,medical,notes};
 }
+
 function ocOpenClientCallData(a,id,c){
  if(!connected[a]||!id||!activeClient||activeClient.agency!==a||String(activeClient.id)!==String(id))return;
  const existing=document.querySelector('dialog.oc-client-call-dialog');if(existing){existing.focus();return;}
@@ -1893,9 +1947,12 @@ const ocScheduler={
 };
 async function requestSchedule(which, action, params={},retried=false){
  if(!access?.access_token)throw Error("Sign in before scheduling");
+ const sentToken=token(),epoch=officeSessionEpoch;
  let response=await fetch(ocScheduler[which],{method:"POST",headers:{"authorization":"Bearer "+access.access_token,"content-type":"application/json"},body:JSON.stringify({action,...params}),cache:"no-store"});
- if(response.status===401&&!retried){await refresh();return requestSchedule(which,action,params,true)}
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
+ if(response.status===401&&!retried){await refresh(sentToken);if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");return requestSchedule(which,action,params,true)}
  let result=await response.json().catch(()=>({error:"Could not read the scheduling response"}));
+ if(epoch!==officeSessionEpoch)throw Error("Your session changed. Please try again.");
  if(!response.ok)throw Error(result.error||"Scheduling service unavailable");
  return result;
 }
@@ -2136,16 +2193,20 @@ function ocOpenNewClientForm(){
 
 screen.addEventListener("submit",async e=>{
  if(e.target.id!=="login-form")return;
- e.preventDefault();let input=new FormData(e.target),email=String(input.get("email")||""),password=String(input.get("password")||"");setError("Signing in…");
+ e.preventDefault();if(officeLoginPending)return;
+ const form=e.target,button=form.querySelector('button[type="submit"]'),epoch=++officeSessionEpoch;
+ officeLoginPending=true;if(button)button.disabled=true;
+ let input=new FormData(form),email=String(input.get("email")||""),password=String(input.get("password")||"");setError("Signing in…");
  try{
  const r=await fetch(MM_URL+"/auth/v1/token?grant_type=password",{method:"POST",headers:{"apikey":PUBLIC_KEY,"Content-Type":"application/json"},body:JSON.stringify({email,password}),cache:"no-store"});
- const info=await r.json();if(!r.ok||!info.access_token)throw Error("Invalid email or password");
- access=info;password="";
- await checkConnections();
+ const info=await r.json();if(epoch!==officeSessionEpoch)return;if(!r.ok||!info.access_token)throw Error("Invalid email or password");
+ officeRefreshPending=null;invalidateClientLookupStats();access=info;password="";
+ await checkConnections();if(epoch!==officeSessionEpoch)return;
  sessionStorage.setItem("office_login_session",JSON.stringify(access));tab="dashboard";shell();render();loadTab();
- }catch(error){setError(error.message||"Login failed")}
+ }catch(error){if(epoch===officeSessionEpoch){access=null;setError(error.message||"Login failed");}}
+ finally{if(epoch===officeSessionEpoch){officeLoginPending=false;if(button?.isConnected)button.disabled=false;}}
 });
-(async()=>{try{let s=sessionStorage.getItem("office_login_session");if(s){access=JSON.parse(s);await checkConnections();shell();render();loadTab();return}}catch{}showLogin()})();
+(async()=>{const epoch=officeSessionEpoch;try{let s=sessionStorage.getItem("office_login_session");if(s){access=JSON.parse(s);await checkConnections();if(epoch!==officeSessionEpoch)return;shell();render();loadTab();return}}catch{}if(epoch===officeSessionEpoch)showLogin()})();
 function mountOfficeFullDirectory(){
  const form=document.getElementById('officeClientSearch');if(!form)return;
  const host=document.createElement('section');host.className='panel office-agent-directory';

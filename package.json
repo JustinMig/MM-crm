@@ -8,6 +8,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:office": "node scripts/build-office.mjs",
+    "test:office-build": "node --test tests/office-static-build.test.mjs",
     "start": "next start",
     "test": "node --test tests/critical-regressions.test.mjs tests/performance-upgrades.test.mjs tests/dashboard-quick-tools.test.mjs tests/ringcentral-calling.test.mjs tests/office-ringcentral-review.test.mjs tests/office-phone-navigation.test.mjs tests/office-client-parity.test.mjs tests/office-client-editing.test.mjs",
     "test:smoke": "node --test tests/production-smoke.test.mjs",
@@ -27,6 +29,7 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "esbuild": "0.25.9",
     "jsdom": "26.1.0",
     "typescript": "^5.9.0"
   }

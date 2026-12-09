@@ -135,9 +135,10 @@ window.officeClientRecordEnhance=modal=>{
  root.querySelectorAll('.oc-client-readonly-hint').forEach(el=>{if(el.closest('[data-oc-client-panel="coverage"]'))el.remove();});
  const healthHost=medicare&&[...medicare.querySelectorAll(':scope > details')].find(el=>el.querySelector('summary')?.textContent==='Health Plan Information')?.querySelector(':scope > .form-grid');
  if(healthHost&&current.agency==='arctos')healthHost.insertAdjacentHTML('beforeend',group('Old Plan Details','<section class="office-old-plan-details">'+[['old_plan_carrier','Insurance Company'],['old_plan_id','Plan ID'],['old_plan_member_id','Member ID'],['old_plan_year','Year']].map(([key,label])=>input(key,label,'text',client[key])).join('')+'<div class="office-section-actions"><span data-section-status role="status"></span><button type="button" class="primary" data-save-overview>Save Old Plan Details</button></div></section>'));
- const coreKeys=new Set(['assigned_agent_id','first_name','last_name','middle_name','date_of_birth','gender','phone','email','address1','address2','city','state','zip_code','county','spouse','height_feet','height_inches','weight_lbs','smoker','veteran','notes','status','drivers_license_expiration','drivers_license_state','doctors_section_notes','old_plan_carrier','old_plan_id','old_plan_member_id','old_plan_year']);
+ const coreKeys=new Set(['needs_aep_medicare_review','assigned_agent_id','first_name','last_name','middle_name','date_of_birth','gender','phone','email','address1','address2','city','state','zip_code','county','spouse','height_feet','height_inches','weight_lbs','smoker','veteran','notes','status','drivers_license_expiration','drivers_license_state','doctors_section_notes','old_plan_carrier','old_plan_id','old_plan_member_id','old_plan_year']);
  const coreKey=el=>el.dataset.officeCoreKey||el.name;
  const normalize=el=>{
+  if(el.name==='needs_aep_medicare_review')return el.checked;
   if(el.value==='')return null;
   if(el.hasAttribute('data-date')){
    const m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(el.value);
@@ -169,6 +170,8 @@ window.officeClientRecordEnhance=modal=>{
    if(status!==client.status)changes.status=status;
    if(deceased){changes.products=[];section.querySelectorAll('[data-office-product]').forEach(el=>el.checked=false);}
   }
+  const aep=section.querySelector('[name="needs_aep_medicare_review"]'),medicare=section.querySelector('[data-office-product="medicare"]');
+  if(aep&&medicare&&!aep.disabled){const desired=!medicare.checked&&aep.checked;if(desired!==client.needs_aep_medicare_review)changes.needs_aep_medicare_review=desired;}
   if(Object.keys(changes).length){await api.request(current.agency,'save_client',{client_id:current.id,changes});Object.assign(client,changes);editable.forEach(el=>initials.set(el,value(el)));section.querySelectorAll('[data-office-product],[data-office-deceased]').forEach(el=>initials.set(el,value(el)));root.dispatchEvent(new CustomEvent('office:client-core-saved',{detail:{changes}}));}
   for(const box of section.querySelectorAll('.parity-sensitive-editor'))if(box.dataset.protectedLoaded==='true'&&box.officeSaveProtected&&await box.officeSaveProtected()===false)throw Error('Protected information was not saved. See the field message.');
   if(section.querySelector('[data-office-exact-overview]'))await root.officeSaveExactProtected?.();

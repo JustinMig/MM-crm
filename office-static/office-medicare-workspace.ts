@@ -15,7 +15,7 @@ export async function officeMedicareWorkspace({sb},data) {
   }
  }
  const [clients,progress,manual,direct]=await Promise.all([
-  all(()=>sb.from('clients').select('id,first_name,last_name,phone,date_of_birth,products,status,needs_aep_medicare_review').order('id')),
+  all(()=>sb.from('clients').select('id,first_name,last_name,phone,date_of_birth,products,status,needs_aep_medicare_review,county').order('id')),
   all(()=>sb.from('aep_client_cycle_progress').select('client_id,stage,contact_outcome').eq('cycle_year',cycle).order('client_id')),
   all(()=>sb.from('client_review_manual').select('client_id').eq('review_year',cycle).eq('completed',true).order('client_id')),
   all(()=>sb.from('athena_medicare_reviews').select('id,client_id').eq('direct_completed_cycle_year',cycle).eq('workflow_status','completed').order('id'))
@@ -28,7 +28,7 @@ export async function officeMedicareWorkspace({sb},data) {
   if(String(c.status||'').toLowerCase()==='deceased')continue;
   const pr=p.get(c.id),stage=pr?.stage||'intake',isMedicare=Array.isArray(c.products)&&c.products.includes('medicare');
   const eligible=c.needs_aep_medicare_review===true||(typeof c.date_of_birth==='string'&&c.date_of_birth<=cutoff);
-  const row={id:c.id,first_name:c.first_name,last_name:c.last_name,phone:c.phone,stage,contact_outcome:pr?.contact_outcome||null};
+  const row={id:c.id,first_name:c.first_name,last_name:c.last_name,phone:c.phone,county:c.county,stage,contact_outcome:pr?.contact_outcome||null};
   if(done.has(c.id)||stage==='completed'){lists.completed.push(row);continue}
   if(stage==='excluded'){lists.excluded.push(row);continue}
   if(isMedicare)lists.clients.push(row);

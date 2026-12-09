@@ -4,13 +4,13 @@
  const groups = {
   record: [
    '/arctos-overview-template.js?v=client-controls-1',
-   '/office-arctos-overview.js?v=agent-calendar-tabs-20261125-1',
+   '/office-arctos-overview.js?v=office-aep-review-1',
    '/arctos-coverage-template.js?v=client-controls-1',
    '/office-coverage-soa.js?v=client-controls-1',
    '/office-arctos-coverage.js?v=office-perf-20261126-1',
    '/arctos-medical-files-template.js?v=client-controls-1',
    '/office-arctos-medical-files.js?v=office-perf-20261126-1',
-   '/office-client-record.js?v=office-perf-20261126-1'
+   '/office-client-record.js?v=office-aep-review-1'
   ],
   backup: ['/vendor/zip-core-2.8.26.min.js', '/office-backup.js'],
   campaigns: ['/office-campaign-center.js?v=office-bulk-20261125-2']
