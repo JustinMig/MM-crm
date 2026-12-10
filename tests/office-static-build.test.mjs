@@ -205,3 +205,20 @@ test('A late campaign bundle renders only the currently selected view', async ()
     assert.deepEqual(f.errors, []);
   } finally { f.w.close(); }
 });
+
+
+test('Office browser and Apple icons are generated from M&H artwork', async () => {
+  const dom = new JSDOM(emittedHtml);
+  try {
+    const links = [...dom.window.document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"]')];
+    assert.equal(links.length, 3);
+    for (const link of links) {
+      const url = new URL(link.getAttribute('href'), 'https://office.test');
+      const png = await readFile(path.join(outDir, url.pathname.slice(1)));
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      const size = Number(link.getAttribute('sizes').split('x')[0]);
+      assert.equal(png.readUInt32BE(16), size);
+      assert.equal(png.readUInt32BE(20), size);
+    }
+  } finally { dom.window.close(); }
+});

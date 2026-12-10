@@ -9,6 +9,7 @@ import { gzipSync } from 'node:zlib';
 import { transform } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import ts from 'typescript';
+import sharp from 'sharp';
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicExtensions = new Set(['.html', '.js', '.css', '.jpg', '.jpeg', '.png', '.svg', '.webp', '.gif', '.ico', '.woff', '.woff2', '.ttf']);
@@ -154,6 +155,16 @@ export async function buildOffice({ sourceDir = path.join(repository, 'office-st
   if (sources.has('mh-logo.jpg') && !sources.has('assets/mh-logo.jpg')) {
     await mkdir(path.join(outDir, 'assets'), { recursive: true });
     await writeFile(path.join(outDir, 'assets/mh-logo.jpg'), sources.get('mh-logo.jpg'));
+  }
+  // Generate device icons from the existing Office M&H artwork, never the shared CRM icon.
+  if (sources.has('mh-logo.jpg')) {
+    await Promise.all([
+      ['mh-favicon-32.png', 32],
+      ['mh-favicon-48.png', 48],
+      ['apple-touch-icon.png', 180]
+    ].map(([name, size]) => sharp(sources.get('mh-logo.jpg'))
+      .resize(size, size, { fit: 'contain', background: '#ffffff' })
+      .png().toFile(path.join(outDir, name))));
   }
   const htmlRoutes = [...new Set(['/', ...assetFiles.filter(file => file.endsWith('.html') && file !== 'index.html').map(file => '/' + file.slice(0, -5))])];
   const config = {
