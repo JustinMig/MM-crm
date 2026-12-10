@@ -162,7 +162,7 @@ export async function buildOffice({ sourceDir = path.join(repository, 'office-st
       ['mh-favicon-32.png', 32],
       ['mh-favicon-48.png', 48],
       ['apple-touch-icon.png', 180]
-    ].map(([name, size]) => sharp(sources.get('mh-logo.jpg'))
+    ].map(([name, size]) => sharp(sources.get('mh-logo.jpg'), { failOn: 'none' })
       .resize(size, size, { fit: 'contain', background: '#ffffff' })
       .png().toFile(path.join(outDir, name))));
   }
